@@ -148,6 +148,16 @@ def update_page_info(bootinfo):
 
 
 def bootinfo(bootinfo):
+	from erpnext.setup.arabic_print import browser_print_css, system_logo
+
+	if frappe.local.lang == "ar":
+		bootinfo.print_css = (bootinfo.get("print_css") or "") + browser_print_css()
+
+	if logo := system_logo():
+		for app in bootinfo.get("app_data", []):
+			if app.get("app_name") == "erpnext":
+				app["app_logo_url"] = logo
+
 	if bootinfo.get("user") and bootinfo["user"].get("name"):
 		bootinfo["user"]["employee"] = ""
 		frappe.session.data.employee = ""

@@ -189,7 +189,7 @@
 						<td class="{% if(!is_entry) { %}text-left text-bold{% } %}">
 							{% if(is_entry) { %}
 
-								{%= row.voucher_type %} {%= row.voucher_no %}
+								{%= __(row.voucher_type) %} {%= row.voucher_no %}
 
 								{% if(!(filters.party || filters.account)) { %}
 									<div style="margin-top: 2px;">
@@ -247,8 +247,8 @@
 						<td class="text-right {% if(is_last) { %}text-bold{% } %}">
 							{% if(is_last) { %}
 								{%= format_currency(row.balance, filters.presentation_currency) %}
-								{% if(row.balance < 0) { %} Cr{% } %}
-								{% if(row.balance > 0) { %} Dr{% } %}
+								{% if(row.balance < 0) { %} {%= __("Credit") %}{% } %}
+								{% if(row.balance > 0) { %} {%= __("Debit") %}{% } %}
 							{% } else { %}
 								{%= format_currency(row.balance, filters.presentation_currency) %}
 							{% } %}

@@ -154,3 +154,9 @@ html[dir="rtl"] body > div[style*="left: -9999px"][style*="visibility: hidden"][
 	inset-inline-end: auto !important;
 	inset-inline-start: 0;
 }
+
+// Shadow-hosted Desk pages supply their own default typeface.
+html:lang(ar) .frappe-island {
+	--font-sans: var(--font-stack);
+	font-family: var(--font-stack);
+}

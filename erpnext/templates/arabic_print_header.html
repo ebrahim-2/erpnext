@@ -1,0 +1,12 @@
+{% if company or currency %}
+<div class="ar-print-brand" dir="rtl">
+	<div>
+		{% if logo %}<img src="{{ logo|e }}" alt="">{% endif %}
+		{% if company %}<strong>{{ company|e }}</strong>{% endif %}
+	</div>
+	<div>
+		{% if title %}<strong>{{ title|e }}</strong>{% endif %}
+		{% if currency %}<span>العملة · {{ currency|e }}</span>{% endif %}
+	</div>
+</div>
+{% endif %}

@@ -8,6 +8,7 @@
  "field_order": [
   "defaults_section",
   "default_company",
+  "branding_company",
   "country",
   "column_break_8",
   "default_currency",
@@ -27,6 +28,13 @@
    "fieldtype": "Link",
    "ignore_user_permissions": 1,
    "label": "Default Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "branding_company",
+   "fieldtype": "Link",
+   "label": "Branding Company",
+   "description": "Use this company's public logo for ERPNext in Desk. Leave blank for the standard logo.",
    "options": "Company"
   },
   {

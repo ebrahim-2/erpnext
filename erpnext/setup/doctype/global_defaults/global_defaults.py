@@ -46,6 +46,7 @@ class GlobalDefaults(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		branding_company: DF.Link | None
 		country: DF.Link | None
 		default_company: DF.Link | None
 		default_currency: DF.Link

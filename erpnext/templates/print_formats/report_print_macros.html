@@ -138,7 +138,7 @@
 {%- endmacro %}
 
 {% macro drcr(value) -%}
-{%- if value -%}{{ frappe.utils.fmt_money(value | abs) }} {{ _("Dr") if value > 0 else _("Cr") }}{%- endif -%}
+{%- if value -%}{{ frappe.utils.fmt_money(value | abs) }} {{ _("Debit") if value > 0 else _("Credit") }}{%- endif -%}
 {%- endmacro %}
 
 {% macro qty(value) -%}

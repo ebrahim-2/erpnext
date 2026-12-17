@@ -1,0 +1,39 @@
+html, body, .print-format, .print-format *, .print-format-doc * {
+	font-family: "IBM Plex Sans Arabic", sans-serif !important;
+	letter-spacing: normal !important;
+}
+body, .print-format { direction: rtl; color: #182c39; }
+.ar-print-brand, .ar-print-brand > div { display:flex; align-items:center; gap:14px; }
+.ar-print-brand { justify-content:space-between; border-bottom:2px solid #00665e; padding:0 4px 14px; margin-bottom:18px; break-inside:avoid; }
+.ar-print-brand > div:last-child { flex-direction:column; align-items:flex-end; gap:3px; }
+.ar-print-brand strong { font-size:18px; line-height:1.5; color:#13433f; }
+.ar-print-brand span { color:#465d68; font-size:13px; }
+.ar-print-brand img { max-width:115px; max-height:56px; object-fit:contain; }
+.print-format-doc .field .value, .print-format-doc .field .label { line-height:1.65; }
+.print-format-doc .child-table table.table { --pfb-radius:0px !important; --pfb-header-bg:#e7f3f1 !important; }
+.print-format-doc .child-table .table th, .print-format table thead th {
+	background:#e7f3f1 !important; color:#114f4a !important; text-align:start; font-weight:700;
+}
+.print-format-doc .child-table .table :is(th,td) { border-color:#dbe5e6 !important; border-radius:0 !important; }
+.print-format-doc .child-table .table td { vertical-align:top; line-height:1.55; }
+.print-format-doc .child-table tbody tr:nth-child(even) td { background:#f8fafb; }
+.print-format-doc .child-table .cell-line--secondary { color:#526570; font-size:12px; }
+.print-format-doc .child-table [data-fieldname="idx"] { text-align:center; }
+.print-format-doc .child-table td[data-fieldname="item_code"] { direction:ltr; unicode-bidi:isolate; text-align:center; }
+.print-format-doc .field[data-fieldname="name"] .value { direction:ltr; unicode-bidi:isolate; }
+.print-format-doc .field:is([data-fieldname="grand_total"],[data-fieldname="rounded_total"]) {
+	background:#e7f3f1; padding:8px 10px !important; border-radius:5px;
+}
+.print-format-doc .field[data-fieldname="in_words"] { gap:12px; break-inside:avoid; }
+.print-format .print-grid { font-size:10.5px; line-height:1.55; }
+.print-format .print-grid :is(td,th) { padding:5px 4px !important; border-color:#dbe5e6 !important; }
+.print-format .print-grid tbody tr:nth-child(even) td { background:#f7faf9; }
+.print-format .print-grid td.text-right span { unicode-bidi:isolate; direction:ltr; display:inline-block; }
+.print-format :is(.report-table, .rpf, .proforma-print) {
+	direction:rtl;
+	text-align:start;
+	color:#182c39;
+}
+.print-format :is(.report-table, .rpf, .proforma-print) tbody tr:nth-child(even) td {
+	background-color:#f7faf9;
+}

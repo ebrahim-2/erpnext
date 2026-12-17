@@ -110,7 +110,12 @@ after_app_uninstall = "erpnext.setup.install.after_app_uninstall"
 # tests still use emails as user IDs
 email_as_user_id_in_tests = True
 
-after_migrate = "erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions"
+after_migrate = [
+	"erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions",
+	"erpnext.setup.arabic_print.setup_rials",
+]
+
+print_presentation = "erpnext.setup.arabic_print.presentation"
 
 before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
 
@@ -151,6 +156,10 @@ demo_master_doctypes = [
 jinja = {
 	"methods": [
 		"erpnext.stock.serial_batch_bundle.get_serial_or_batch_nos",
+		"erpnext.setup.arabic_print.company_logo",
+		"erpnext.setup.arabic_print.arabic_print_fonts",
+		"erpnext.setup.arabic_print.print_money_words",
+		"erpnext.setup.arabic_print.print_document_words",
 	],
 }
 
@@ -160,6 +169,8 @@ webform_list_context = "erpnext.controllers.website_list_for_contact.get_webform
 calendars = ["Task", "Work Order", "Sales Order", "Holiday List", "ToDo"]
 
 website_generators = ["BOM", "Sales Partner"]
+
+update_website_context = "erpnext.setup.arabic_print.website_brand"
 
 website_context = {
 	"favicon": "/assets/erpnext/images/erpnext-favicon.svg",

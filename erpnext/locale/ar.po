@@ -4801,7 +4801,7 @@ msgstr "مقابل"
 #: erpnext/accounts/report/bank_reconciliation_statement/bank_reconciliation_statement.py:101
 #: erpnext/accounts/report/general_ledger/general_ledger.py:819
 msgid "Against Account"
-msgstr "مقابل الحساب"
+msgstr "الحساب المقابل"
 
 #. Label of the against_blanket_order (Check) field in DocType 'Purchase Order
 #. Item'
@@ -4926,7 +4926,7 @@ msgstr "مقابل فاتورة المورد {0}"
 #: erpnext/accounts/report/general_and_payment_ledger_comparison/general_and_payment_ledger_comparison.py:358
 #: erpnext/accounts/report/general_ledger/general_ledger.py:878
 msgid "Against Voucher"
-msgstr "مقابل إيصال"
+msgstr "السند المقابل"
 
 #. Label of the against_voucher_no (Dynamic Link) field in DocType 'Advance
 #. Payment Ledger Entry'
@@ -4952,7 +4952,7 @@ msgstr "مقابل القسيمة رَقْم"
 #: erpnext/accounts/report/general_ledger/general_ledger.py:871
 #: erpnext/accounts/report/payment_ledger/payment_ledger.py:225
 msgid "Against Voucher Type"
-msgstr "مقابل إيصال  نوع"
+msgstr "نوع السند المقابل"
 
 #: erpnext/accounts/report/payment_period_based_on_invoice_date/payment_period_based_on_invoice_date.py:135
 #: erpnext/manufacturing/report/work_order_summary/work_order_summary.js:60
@@ -14055,13 +14055,13 @@ msgstr "الإغلاق"
 #: erpnext/accounts/report/trial_balance/trial_balance.py:599
 #: erpnext/accounts/report/trial_balance_for_party/trial_balance_for_party.py:269
 msgid "Closing (Cr)"
-msgstr "إغلاق (دائن)"
+msgstr "رصيد آخر المدة (دائن)"
 
 #: erpnext/accounts/report/consolidated_trial_balance/consolidated_trial_balance.py:460
 #: erpnext/accounts/report/trial_balance/trial_balance.py:592
 #: erpnext/accounts/report/trial_balance_for_party/trial_balance_for_party.py:262
 msgid "Closing (Dr)"
-msgstr "إغلاق (مدين)"
+msgstr "رصيد آخر المدة (مدين)"
 
 #: erpnext/accounts/report/general_ledger/general_ledger.py:435
 msgid "Closing (Opening + Total)"
@@ -17763,7 +17763,7 @@ msgstr "الائتمان (المعاملة)"
 #: erpnext/accounts/report/general_ledger/general_ledger.py:758
 #, python-brace-format
 msgid "Credit ({0})"
-msgstr "الائتمان ({0})"
+msgstr "دائن ({0})"
 
 #: erpnext/accounts/doctype/journal_entry/journal_entry.js:373
 msgid "Credit Account"
@@ -20260,7 +20260,7 @@ msgstr "الافتراضي: 10 دقائق"
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.js:247
 msgid "Defaults to the company's Stock Adjustment Account"
-msgstr "التخلف عن حساب تسوية مخزون الشركة"
+msgstr "يُستخدم حساب تسوية المخزون للشركة تلقائيًا"
 
 #: erpnext/setup/setup_wizard/data/industry_type.txt:17
 msgid "Defense"
@@ -27685,7 +27685,7 @@ msgstr "GS1"
 #: erpnext/templates/print_formats/report_print_macros.html:95
 #: erpnext/templates/print_formats/report_print_macros.html:121
 msgid "GSTIN"
-msgstr "GSTIN"
+msgstr "رقم التسجيل الضريبي"
 
 #. Option for the 'Barcode Type' (Select) field in DocType 'Item Barcode'
 #: erpnext/stock/doctype/item_barcode/item_barcode.json:28
@@ -42902,13 +42902,13 @@ msgstr "الافتتاح والإغلاق"
 #: erpnext/accounts/report/trial_balance/trial_balance.py:571
 #: erpnext/accounts/report/trial_balance_for_party/trial_balance_for_party.py:241
 msgid "Opening (Cr)"
-msgstr "افتتاحي (Cr)"
+msgstr "رصيد أول المدة (دائن)"
 
 #: erpnext/accounts/report/consolidated_trial_balance/consolidated_trial_balance.py:432
 #: erpnext/accounts/report/trial_balance/trial_balance.py:564
 #: erpnext/accounts/report/trial_balance_for_party/trial_balance_for_party.py:234
 msgid "Opening (Dr)"
-msgstr "افتتاحي  (Dr)"
+msgstr "رصيد أول المدة (مدين)"
 
 #. Label of the opening_accumulated_depreciation (Currency) field in DocType
 #. 'Asset'
@@ -77847,7 +77847,7 @@ msgstr "عدد القسائم"
 #: erpnext/accounts/doctype/gl_entry/gl_entry.json:294
 #: erpnext/accounts/report/general_ledger/general_ledger.py:807
 msgid "Voucher Subtype"
-msgstr "نوع القسيمة الفرعي"
+msgstr "نوع السند الفرعي"
 
 #. Label of the voucher_type (Link) field in DocType 'Advance Payment Ledger
 #. Entry'
@@ -83218,3 +83218,687 @@ msgstr "عدد أوامر المقاولة المستلمة"
 
 msgid "Subcontracting Outward Order Count"
 msgstr "عدد أوامر المقاولة المسندة"
+
+msgid "YER"
+msgstr "ريال يمني قديم"
+
+msgid "YRN"
+msgstr "ريال يمني جديد"
+
+msgid "Branding Company"
+msgstr "الشركة صاحبة شعار النظام"
+
+msgid "Use this company's public logo for ERPNext in Desk. Leave blank for the standard logo."
+msgstr "يظهر شعار هذه الشركة العام في واجهة النظام. اترك الحقل فارغًا لاستخدام الشعار الأصلي."
+
+msgid "Billed To"
+msgstr "الفاتورة إلى"
+
+msgid "Sub Total"
+msgstr "المجموع الفرعي"
+
+msgid "Ship To"
+msgstr "عنوان الشحن"
+
+msgid "Bill To"
+msgstr "الفاتورة إلى"
+
+msgid "Shipped To"
+msgstr "عنوان الشحن"
+
+msgid "Bill From"
+msgstr "الفاتورة من"
+
+msgid "Against Bill"
+msgstr "مقابل الفاتورة"
+
+msgid "As on {0}"
+msgstr "حتى {0}"
+
+msgid "As per our books of account, the balance in your account as on {0} is {1} {2} ({3})."
+msgstr "وفقًا لسجلاتنا، بلغ رصيد حسابكم في {0} مبلغ {1} {2} ({3})."
+
+msgid "Authorised Signatory"
+msgstr "المفوّض بالتوقيع"
+
+msgid "Balance Confirmation"
+msgstr "تأكيد الرصيد"
+
+msgid "Balance due from you as on {0}"
+msgstr "الرصيد المستحق عليكم في {0}"
+
+msgid "Balance payable to you as on {0}"
+msgstr "الرصيد المستحق لكم في {0}"
+
+msgid "Bank Book"
+msgstr "دفتر البنك"
+
+msgid "Bill"
+msgstr "فاتورة"
+
+msgid "Bill Amount"
+msgstr "مبلغ الفاتورة"
+
+msgid "Bill-wise Pending"
+msgstr "المبالغ المتبقية حسب الفاتورة"
+
+msgid "By"
+msgstr "بواسطة"
+
+msgid "Cash Book"
+msgstr "دفتر الصندوق"
+
+msgid "Dear Sir/Madam,"
+msgstr "تحية طيبة وبعد،"
+
+msgid "Deliver By"
+msgstr "موعد التسليم"
+
+msgid "Due On"
+msgstr "تاريخ الاستحقاق"
+
+msgid "Invoice No."
+msgstr "رقم الفاتورة"
+
+msgid "Invoice Total"
+msgstr "إجمالي الفاتورة"
+
+msgid "Nil"
+msgstr "لا شيء"
+
+msgid "No pending balance to confirm"
+msgstr "لا يوجد رصيد معلق للتأكيد"
+
+msgid "No pending bills"
+msgstr "لا توجد فواتير معلقة"
+
+msgid "No pending orders"
+msgstr "لا توجد طلبات معلقة"
+
+msgid "No purchase invoices in this period"
+msgstr "لا توجد فواتير شراء خلال هذه الفترة"
+
+msgid "No stock in hand"
+msgstr "لا يوجد مخزون متاح"
+
+msgid "No transactions in this period"
+msgstr "لا توجد معاملات خلال هذه الفترة"
+
+msgid "No vouchers in this period"
+msgstr "لا توجد سندات خلال هذه الفترة"
+
+msgid "Not Due"
+msgstr "لم يحن موعد السداد"
+
+msgid "Original Invoice"
+msgstr "الفاتورة الأصلية"
+
+msgid "Our books show {0} ________________ Dr / Cr."
+msgstr "الرصيد في سجلاتنا {0} ________________ مدين / دائن."
+
+msgid "PROFORMA INVOICE"
+msgstr "فاتورة أولية"
+
+msgid "Payment Advice"
+msgstr "إشعار دفع"
+
+msgid "Pending Value"
+msgstr "القيمة المتبقية"
+
+msgid "Pending bills as on {0}"
+msgstr "الفواتير المعلقة حتى {0}"
+
+msgid "Pick one party or one account in the report filters to print a ledger statement with running balance."
+msgstr "اختر طرفًا واحدًا أو حسابًا واحدًا في عوامل التصفية لطباعة كشف حساب بالرصيد التراكمي."
+
+msgid "Please confirm this balance by {0}. If it does not agree with your books, please send us your statement of account for the period so that we can reconcile the difference."
+msgstr "يرجى تأكيد الرصيد بحلول {0}. إذا اختلف عن سجلاتكم، فأرسلوا لنا كشف حساب الفترة لمطابقة الأرصدة."
+
+msgid "Purchase Orders Outstanding"
+msgstr "أوامر الشراء المعلقة"
+
+msgid "Receipt No"
+msgstr "رقم الإيصال"
+
+msgid "Reference / Cheque Date"
+msgstr "تاريخ المرجع أو الشيك"
+
+msgid "Reference / Cheque No."
+msgstr "رقم المرجع أو الشيك"
+
+msgid "Return Invoice"
+msgstr "فاتورة مرتجع"
+
+msgid "SR.No"
+msgstr "م"
+
+msgid "Sales Orders Outstanding"
+msgstr "أوامر البيع المعلقة"
+
+msgid "Signature, name and stamp"
+msgstr "التوقيع والاسم والختم"
+
+msgid "Statement of Account"
+msgstr "كشف حساب"
+
+msgid "Subject: Confirmation of balance as on {0}"
+msgstr "الموضوع: تأكيد الرصيد في {0}"
+
+msgid "Supplier Invoice No."
+msgstr "رقم فاتورة المورد"
+
+msgid "Taxable Value"
+msgstr "القيمة الخاضعة للضريبة"
+
+msgid "Thank you, please visit again."
+msgstr "شكرًا لكم، نسعد بزيارتكم مجددًا."
+
+msgid "The list of pending bills is given below."
+msgstr "فيما يلي قائمة الفواتير المعلقة."
+
+msgid "This amount is in full / part settlement of the listed bills"
+msgstr "هذا المبلغ سداد كلي أو جزئي للفواتير المدرجة"
+
+msgid "This amount is payable by us to you."
+msgstr "هذا المبلغ مستحق لكم علينا."
+
+msgid "This amount is receivable by us from you."
+msgstr "هذا المبلغ مستحق لنا عليكم."
+
+msgid "Total Excl. Tax"
+msgstr "الإجمالي قبل الضريبة"
+
+msgid "Voucher Date"
+msgstr "تاريخ السند"
+
+msgid "Voucher No."
+msgstr "رقم السند"
+
+msgid "Warehouse Stock Summary"
+msgstr "ملخص مخزون المستودعات"
+
+msgid "We confirm the above balance."
+msgstr "نؤكد صحة الرصيد أعلاه."
+
+msgid "Your confirmation"
+msgstr "تأكيدكم"
+
+msgid "days"
+msgstr "أيام"
+
+msgid "{0} and above"
+msgstr "{0} فأكثر"
+
+msgid "{0} bill"
+msgstr "عدد الفواتير: {0}"
+
+msgid "{0} invoice"
+msgstr "عدد الفواتير: {0}"
+
+msgid "{0} item"
+msgstr "عدد الأصناف: {0}"
+
+msgid "{0} order"
+msgstr "عدد الطلبات: {0}"
+
+msgid "{0} voucher"
+msgstr "عدد السندات: {0}"
+
+msgid "{0} vouchers"
+msgstr "عدد السندات: {0}"
+
+msgid "Customer Bill-wise Pending"
+msgstr "مستحقات العملاء حسب الفاتورة"
+
+msgid "Supplier Bill-wise Pending"
+msgstr "مستحقات الموردين حسب الفاتورة"
+
+msgid "Customer Balance Confirmation"
+msgstr "تأكيد رصيد العميل"
+
+msgid "Supplier Balance Confirmation"
+msgstr "تأكيد رصيد المورد"
+
+msgid "Purchase Receipt Serial and Batch Bundle Print"
+msgstr "الأرقام التسلسلية والدُفعات في إيصال الشراء"
+
+msgid "IRS 1099 Form"
+msgstr "نموذج الضرائب الأمريكي 1099"
+
+msgid "Return POS Invoice"
+msgstr "مرتجع نقطة البيع"
+
+msgid "Purchase eInvoice"
+msgstr "فاتورة شراء إلكترونية"
+
+msgid "Sales Invoice Return"
+msgstr "مرتجع مبيعات"
+
+msgid "Sales Auditing Voucher"
+msgstr "سند مراجعة المبيعات"
+
+msgid "Journal Auditing Voucher"
+msgstr "سند مراجعة اليومية"
+
+msgid "Bank and Cash Payment Voucher"
+msgstr "سند دفع نقدي أو بنكي"
+
+msgid "Purchase Auditing Voucher"
+msgstr "سند مراجعة المشتريات"
+
+msgid "Tax Invoice"
+msgstr "فاتورة ضريبية"
+
+msgid "Detailed Tax Invoice"
+msgstr "فاتورة ضريبية مفصّلة"
+
+msgid "Simplified Tax Invoice"
+msgstr "فاتورة ضريبية مبسّطة"
+
+msgid "Drop Shipping Format"
+msgstr "الشحن المباشر"
+
+msgid "Payment Receipt Voucher"
+msgstr "سند قبض"
+
+msgid "Cheque Printing Format"
+msgstr "طباعة شيك"
+
+msgid "Prepared By"
+msgstr "إعداد"
+
+msgid "Received Payment as Above"
+msgstr "استلمت المبلغ الموضح أعلاه"
+
+msgid "A/C Payee"
+msgstr "للمستفيد فقط"
+
+msgid "Item Code:"
+msgstr "رمز الصنف:"
+
+msgid "Voucher No:"
+msgstr "رقم السند:"
+
+msgid "Total (debit)"
+msgstr "إجمالي المدين"
+
+msgid "Total (credit)"
+msgstr "إجمالي الدائن"
+
+msgid "Mobile no:"
+msgstr "رقم الجوال:"
+
+msgid "SL"
+msgstr "م"
+
+msgid "Tax and Charges:"
+msgstr "الضرائب والرسوم:"
+
+msgid "Net Payable:"
+msgstr "صافي المستحق:"
+
+msgid "Received Qty."
+msgstr "الكمية المستلمة"
+
+msgid "Taxes and Charges Added:"
+msgstr "الضرائب والرسوم المضافة:"
+
+msgid "Taxes and Charges Deducted:"
+msgstr "الضرائب والرسوم المخصومة:"
+
+msgid "Total Quantity:"
+msgstr "إجمالي الكمية:"
+
+msgid "Net Weight:"
+msgstr "الوزن الصافي:"
+
+msgid "Total Taxes and Charges:"
+msgstr "إجمالي الضرائب والرسوم:"
+
+msgid "Basic Rate"
+msgstr "السعر الأساسي"
+
+msgid "Closing [Opening + Total]"
+msgstr "الرصيد الختامي (الافتتاحي + الإجمالي)"
+
+msgid "Request for Quotation Bordered"
+msgstr "طلب عرض سعر · بحدود"
+
+msgid "Request for Quotation Modern"
+msgstr "طلب عرض سعر · حديث"
+
+msgid "Request for Quotation Modern with Images"
+msgstr "طلب عرض سعر · حديث بالصور"
+
+msgid "Request for Quotation Classic"
+msgstr "طلب عرض سعر · كلاسيكي"
+
+msgid "Quotation Classic"
+msgstr "عرض سعر · كلاسيكي"
+
+msgid "Quotation Bordered"
+msgstr "عرض سعر · بحدود"
+
+msgid "Quotation Modern"
+msgstr "عرض سعر · حديث"
+
+msgid "Quotation Modern with Images"
+msgstr "عرض سعر · حديث بالصور"
+
+msgid "POS Invoice Modern"
+msgstr "فاتورة نقطة بيع · حديث"
+
+msgid "POS Invoice Bordered"
+msgstr "فاتورة نقطة بيع · بحدود"
+
+msgid "POS Invoice Classic"
+msgstr "فاتورة نقطة بيع · كلاسيكي"
+
+msgid "POS Invoice Modern with Images"
+msgstr "فاتورة نقطة بيع · حديث بالصور"
+
+msgid "Purchase Invoice Modern"
+msgstr "فاتورة شراء · حديث"
+
+msgid "Purchase Invoice Classic"
+msgstr "فاتورة شراء · كلاسيكي"
+
+msgid "Purchase Invoice Modern with Images"
+msgstr "فاتورة شراء · حديث بالصور"
+
+msgid "Purchase Invoice Bordered"
+msgstr "فاتورة شراء · بحدود"
+
+msgid "Purchase Order Modern"
+msgstr "أمر شراء · حديث"
+
+msgid "Purchase Order Bordered"
+msgstr "أمر شراء · بحدود"
+
+msgid "Purchase Order Classic"
+msgstr "أمر شراء · كلاسيكي"
+
+msgid "Purchase Order Modern with Images"
+msgstr "أمر شراء · حديث بالصور"
+
+msgid "Delivery Note Classic"
+msgstr "إشعار تسليم · كلاسيكي"
+
+msgid "Delivery Note Bordered"
+msgstr "إشعار تسليم · بحدود"
+
+msgid "Delivery Note Modern"
+msgstr "إشعار تسليم · حديث"
+
+msgid "Delivery Note Modern with Images"
+msgstr "إشعار تسليم · حديث بالصور"
+
+msgid "Sales Order Modern with Images"
+msgstr "أمر بيع · حديث بالصور"
+
+msgid "Sales Order Modern"
+msgstr "أمر بيع · حديث"
+
+msgid "Sales Order Classic"
+msgstr "أمر بيع · كلاسيكي"
+
+msgid "Sales Order Bordered"
+msgstr "أمر بيع · بحدود"
+
+msgid "Sales Invoice Classic"
+msgstr "فاتورة مبيعات · كلاسيكي"
+
+msgid "Sales Invoice Modern"
+msgstr "فاتورة مبيعات · حديث"
+
+msgid "Sales Invoice Bordered"
+msgstr "فاتورة مبيعات · بحدود"
+
+msgid "Sales Invoice Modern with Images"
+msgstr "فاتورة مبيعات · حديث بالصور"
+
+msgid "Trial Balance Standard"
+msgstr "ميزان المراجعة · قياسي"
+
+msgid "Cash Flow Statement Standard"
+msgstr "قائمة التدفقات النقدية · قياسي"
+
+msgid "P&L Statement Standard"
+msgstr "قائمة الأرباح والخسائر · قياسي"
+
+msgid "Balance Sheet Standard"
+msgstr "الميزانية العمومية · قياسي"
+
+msgid "Accounts Payable Summary Standard"
+msgstr "ملخص الدائنين · قياسي"
+
+msgid "Accounts Receivable Summary Standard"
+msgstr "ملخص المدينين · قياسي"
+
+msgid "Accounts Payable Standard"
+msgstr "حسابات الموردين · قياسي"
+
+msgid "Accounts Receivable Standard"
+msgstr "حسابات العملاء · قياسي"
+
+msgid "General Ledger Standard"
+msgstr "دفتر الأستاذ العام · قياسي"
+
+msgid "Data (MB)"
+msgstr "البيانات (ميغابايت)"
+
+msgid "Gross Amount"
+msgstr "المبلغ الإجمالي"
+
+msgid "Group By Company"
+msgstr "تجميع حسب الشركة"
+
+msgid "Hook Values (resolved)"
+msgstr "قيم نقاط الربط الفعلية"
+
+msgid "Hook key (optional)"
+msgstr "مفتاح الربط (اختياري)"
+
+msgid "Hook name"
+msgstr "اسم نقطة الربط"
+
+msgid "Index (MB)"
+msgstr "الفهرس (ميغابايت)"
+
+msgid "My Filter"
+msgstr "عامل التصفية الخاص بي"
+
+msgid "Page Views"
+msgstr "مشاهدات الصفحات"
+
+msgid "Select a DocType"
+msgstr "اختر نوع مستند"
+
+msgid "Show Permissions"
+msgstr "عرض الصلاحيات"
+
+msgid "Show unclosed fiscal year"
+msgstr "إظهار السنة المالية غير المقفلة"
+
+msgid "Total Page Views"
+msgstr "إجمالي مشاهدات الصفحات"
+
+msgid "Unique Page Views"
+msgstr "مشاهدات الصفحات الفريدة"
+
+msgid "Unique Visitors"
+msgstr "الزوار الفريدون"
+
+msgid "Row No."
+msgstr "م"
+
+msgid "Narration"
+msgstr "البيان"
+
+msgid "Fils"
+msgstr "فلس"
+
+msgid "PAYER'S name, street address, city or town, state or province, country, ZIP"
+msgstr "اسم الدافع وعنوانه والمدينة والولاية والدولة والرمز البريدي"
+
+msgid "or foreign postal code, and telephone no."
+msgstr "أو الرمز البريدي الأجنبي ورقم الهاتف"
+
+msgid "1 Rents"
+msgstr "1 الإيجارات"
+
+msgid "OMB No. 1545-0115"
+msgstr "رقم مكتب الإدارة والميزانية 1545-0115"
+
+msgid "Form 1099-MISC"
+msgstr "نموذج 1099-MISC"
+
+msgid "Miscellaneous Income"
+msgstr "دخل متنوع"
+
+msgid "2 Royalties"
+msgstr "2 حقوق الملكية"
+
+msgid "3 Other Income"
+msgstr "3 دخل آخر"
+
+msgid "4 Federal Income tax withheld"
+msgstr "4 ضريبة الدخل الفيدرالية المستقطعة"
+
+msgid "Copy A"
+msgstr "النسخة أ"
+
+msgid "Internal Revenue"
+msgstr "لمركز مصلحة"
+
+msgid "Service Center"
+msgstr "الضرائب الأمريكية"
+
+msgid "File with Form 1096"
+msgstr "تُرفق بالنموذج 1096"
+
+msgid "PAYER'S TIN"
+msgstr "الرقم الضريبي للدافع"
+
+msgid "RECIPIENT'S TIN"
+msgstr "الرقم الضريبي للمستفيد"
+
+msgid "Fishing boat proceeds"
+msgstr "عائدات قوارب الصيد"
+
+msgid "6 Medical and health care payments"
+msgstr "6 مدفوعات الرعاية الصحية والطبية"
+
+msgid "RECIPIENT'S name"
+msgstr "اسم المستفيد"
+
+msgid "7 Nonemployee compensation"
+msgstr "7 تعويضات غير الموظفين"
+
+msgid "Substitute payments in lieu of dividends or interest"
+msgstr "مدفوعات بديلة لأرباح الأسهم أو الفوائد"
+
+msgid "For Privacy Act"
+msgstr "للاطلاع على إشعار"
+
+msgid "and Paperwork"
+msgstr "قانون الخصوصية"
+
+msgid "Reduction Act"
+msgstr "وتقليل الأعمال الورقية"
+
+msgid "Notice, see the"
+msgstr "راجع"
+
+msgid "2018 General"
+msgstr "التعليمات العامة"
+
+msgid "Instructions for"
+msgstr "لعام 2018"
+
+msgid "Certain"
+msgstr "الخاصة ببعض"
+
+msgid "Information"
+msgstr "إقرارات"
+
+msgid "Returns."
+msgstr "المعلومات."
+
+msgid "Street address (including apt. no.)"
+msgstr "عنوان الشارع (رقم الشقة أو الجناح)"
+
+msgid "9 Payer made direct sales of"
+msgstr "9 مبيعات مباشرة بقيمة"
+
+msgid "$5,000 or more of consumer products"
+msgstr "5,000 دولار أو أكثر من السلع الاستهلاكية"
+
+msgid "to a buyer"
+msgstr "إلى المشتري"
+
+msgid "(recipient) for resale"
+msgstr "لإعادة البيع"
+
+msgid "10 Crop insurance proceeds"
+msgstr "10 عائدات تأمين المحاصيل"
+
+msgid "City or town, state or province, country, and ZIP or foreign postal code"
+msgstr "المدينة والولاية أو المقاطعة والدولة والرمز البريدي"
+
+msgid "Account number (see instructions)"
+msgstr "رقم الحساب (راجع التعليمات)"
+
+msgid "FACTA filing"
+msgstr "متطلبات"
+
+msgid "requirement"
+msgstr "الإفصاح الضريبي"
+
+msgid "2nd TIN not."
+msgstr "إشعار ثانٍ بالرقم الضريبي"
+
+msgid "13 Excess golden parachute payments"
+msgstr "13 مدفوعات إنهاء الخدمة الزائدة"
+
+msgid "14 Gross proceeds paid to an"
+msgstr "14 إجمالي المبالغ المدفوعة"
+
+msgid "attorney"
+msgstr "لمحامٍ"
+
+msgid "15a Section 409A deferrals"
+msgstr "15 أ المبالغ المؤجلة بموجب المادة 409 أ"
+
+msgid "15b Section 409 income"
+msgstr "15 ب الدخل بموجب المادة 409"
+
+msgid "16 State tax withheld"
+msgstr "16 ضريبة الولاية المستقطعة"
+
+msgid "17 State/Payer's state no."
+msgstr "17 الولاية ورقم الدافع"
+
+msgid "18 State income"
+msgstr "18 دخل الولاية"
+
+msgid "Form 1099-MISC Cat. No. 14425J www.irs.gov/Form1099MISC Department of the Treasury - Internal Revenue Service"
+msgstr "نموذج 1099-MISC رقم 14425J · www.irs.gov/Form1099MISC · وزارة الخزانة الأمريكية"
+
+msgid "Copy 1"
+msgstr "النسخة 1"
+
+msgid "For State Tax"
+msgstr "لدائرة الضرائب"
+
+msgid "Department"
+msgstr "في الولاية"
+
+msgid "Net Payable"
+msgstr "صافي المبلغ المستحق"
+
+msgid "Tax and Charges"
+msgstr "الضرائب والرسوم"
+
+msgid "Yemen"
+msgstr "اليمن"
