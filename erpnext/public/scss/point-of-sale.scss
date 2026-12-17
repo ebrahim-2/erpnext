@@ -53,8 +53,8 @@
 	}
 
 	.seperator {
-		margin-left: var(--margin-sm);
-		margin-right: var(--margin-md);
+		margin-inline-start: var(--margin-sm);
+		margin-inline-end: var(--margin-md);
 		border-bottom: 1px solid var(--gray-300);
 	}
 
@@ -171,8 +171,8 @@
 			&.hide-item-image {
 				display: flex;
 				flex-direction: column;
-				padding-left: 1.5em;
-				padding-right: 1.5em;
+				padding-inline-start: 1.5em;
+				padding-inline-end: 1.5em;
 				padding-top: 0;
 
 				> .list-column {
@@ -191,7 +191,7 @@
 
 					> .column-name {
 						width: 55%;
-						text-align: left;
+						text-align: start;
 						white-space: initial;
 					}
 
@@ -206,7 +206,7 @@
 
 					> .column-qty-available {
 						width: 15%;
-						text-align: right;
+						text-align: end;
 					}
 				}
 
@@ -227,7 +227,7 @@
 						> .item-name,
 						.column-name {
 							width: 55%;
-							text-align: left;
+							text-align: start;
 							white-space: initial;
 						}
 
@@ -245,7 +245,7 @@
 						> .item-qty-available,
 						.column-qty-available {
 							width: 15%;
-							text-align: right;
+							text-align: end;
 						}
 					}
 				}
@@ -266,7 +266,7 @@
 					display: flex;
 					margin: var(--margin-sm);
 					justify-content: flex-end;
-					right: 0px;
+					inset-inline-end: 0;
 				}
 
 				.item-display {
@@ -298,8 +298,8 @@
 					justify-content: center;
 					min-height: 3.5rem;
 					height: 3.5rem;
-					padding-left: var(--padding-sm);
-					padding-right: var(--padding-sm);
+					padding-inline-start: var(--padding-sm);
+					padding-inline-end: var(--padding-sm);
 
 					> .item-name {
 						@extend .nowrap;
@@ -369,7 +369,7 @@
 						height: 3rem;
 						border-radius: 50%;
 						color: var(--text-light);
-						margin-right: var(--margin-md);
+						margin-inline-end: var(--margin-md);
 
 						> img {
 							@extend .image;
@@ -386,7 +386,7 @@
 						@extend .nowrap;
 						display: flex;
 						flex-direction: column;
-						margin-right: auto;
+						margin-inline-end: auto;
 
 						> .customer-name {
 							font-weight: 700;
@@ -436,8 +436,8 @@
 				height: 100%;
 				overflow-x: hidden;
 				overflow-y: scroll;
-				margin-right: -12px;
-				margin-left: -10px;
+				margin-inline-end: -12px;
+				margin-inline-start: -10px;
 				scrollbar-width: thin;
 
 				> .no-transactions-placeholder {
@@ -484,18 +484,18 @@
 					}
 
 					> .qty-header {
-						margin-right: var(--margin-lg);
+						margin-inline-end: var(--margin-lg);
 						text-align: center;
 					}
 
 					> .rate-header,
 					> .amount-header {
-						text-align: right;
-						margin-left: var(--margin-md);
+						text-align: end;
+						margin-inline-start: var(--margin-md);
 					}
 
 					> .amount-header {
-						margin-right: var(--margin-sm);
+						margin-inline-end: var(--margin-sm);
 					}
 				}
 
@@ -524,7 +524,7 @@
 						align-items: center;
 						padding: var(--padding-sm);
 						border-radius: var(--border-radius-md);
-						margin-right: var(--margin-sm);
+						margin-inline-end: var(--margin-sm);
 
 						&:hover {
 							background-color: var(--control-bg);
@@ -538,7 +538,7 @@
 							height: 2rem;
 							border-radius: var(--border-radius-md);
 							color: var(--text-light);
-							margin-right: var(--margin-md);
+							margin-inline-end: var(--margin-md);
 							overflow: hidden;
 
 							> img {
@@ -573,13 +573,13 @@
 						> .item-qty-rate {
 							display: flex;
 							flex-shrink: 0;
-							text-align: right;
-							margin-left: var(--margin-md);
+							text-align: end;
+							margin-inline-start: var(--margin-md);
 
 							> .item-qty {
 								display: flex;
 								align-items: center;
-								margin-right: var(--margin-lg);
+								margin-inline-end: var(--margin-lg);
 								font-weight: 700;
 							}
 
@@ -589,7 +589,7 @@
 								align-items: center;
 								justify-content: flex-end;
 								flex-shrink: 0;
-								margin-left: var(--margin-md);
+								margin-inline-start: var(--margin-md);
 							}
 
 							> .item-amount {
@@ -620,7 +620,7 @@
 						}
 
 						.discount-icon {
-							margin-right: var(--margin-sm);
+							margin-inline-end: var(--margin-sm);
 						}
 
 						.edit-discount-btn {
@@ -801,33 +801,33 @@
 			flex-direction: column;
 			font-weight: 500;
 			font-size: var(--text-sm);
-			margin-left: var(--margin-md);
+			margin-inline-start: var(--margin-md);
 
 			> .invoice-total {
 				margin-bottom: var(--margin-xs);
 				font-size: var(--text-base);
 				font-weight: 700;
-				text-align: right;
+				text-align: end;
 			}
 
 			> .invoice-date {
 				display: flex;
 				align-items: center;
 				color: var(--gray-500);
-				justify-content: right;
+				justify-content: end;
 				font-weight: 400;
 			}
 		}
 
 		> .invoice-total-status {
 			> .invoice-total {
-				margin-right: 8px;
+				margin-inline-end: 8px;
 			}
 
 			> .invoice-status {
 				display: flex;
 				align-items: center;
-				justify-content: right;
+				justify-content: end;
 			}
 		}
 	}
@@ -859,7 +859,7 @@
 				display: flex;
 				flex-direction: column;
 				justify-content: flex-end;
-				margin-right: var(--margin-md);
+				margin-inline-end: var(--margin-md);
 
 				> .item-name {
 					font-size: var(--text-3xl);
@@ -884,7 +884,7 @@
 				max-width: 11rem;
 				max-height: 11rem;
 				border-radius: var(--border-radius-md);
-				margin-left: var(--margin-md);
+				margin-inline-start: var(--margin-md);
 				color: var(--gray-500);
 				overflow: hidden;
 
@@ -913,7 +913,7 @@
 
 			> .item-rate {
 				font-weight: 500;
-				margin-right: var(--margin-sm);
+				margin-inline-end: var(--margin-sm);
 				text-decoration: line-through;
 			}
 
@@ -974,8 +974,8 @@
 				.payment-modes {
 					display: flex;
 					flex-direction: column;
-					padding-right: var(--padding-sm);
-					margin-right: var(--margin-sm);
+					padding-inline-end: var(--padding-sm);
+					margin-inline-end: var(--margin-sm);
 					min-height: 15rem;
 					overflow-y: scroll;
 					height: calc(100vh - 350px);
@@ -991,7 +991,7 @@
 
 							> .pay-amount {
 								display: inline;
-								float: right;
+								float: inline-end;
 								font-weight: 700;
 							}
 
@@ -1004,7 +1004,7 @@
 
 							> .loyalty-amount-name {
 								display: none;
-								float: right;
+								float: inline-end;
 								font-weight: 700;
 								white-space: nowrap;
 								overflow: hidden;
@@ -1037,11 +1037,11 @@
 						flex: 1;
 						display: flex;
 						flex-direction: column;
-						padding-left: var(--margin-md);
+						padding-inline-start: var(--margin-md);
 
 						.invoice-fields {
 							height: 100%;
-							margin-left: auto;
+							margin-inline-start: auto;
 							padding: var(--padding-sm);
 						}
 					}
@@ -1049,7 +1049,7 @@
 					.number-pad {
 						position: absolute;
 						z-index: 4;
-						right: 0px;
+						inset-inline-end: 0;
 						flex: 1;
 						display: flex;
 						align-items: flex-end;
@@ -1113,9 +1113,9 @@
 				}
 
 				> .seperator-y {
-					margin-left: var(--margin-sm);
-					margin-right: var(--margin-sm);
-					border-right: 1px solid var(--gray-300);
+					margin-inline-start: var(--margin-sm);
+					margin-inline-end: var(--margin-sm);
+					border-inline-end: 1px solid var(--gray-300);
 				}
 			}
 
@@ -1210,7 +1210,7 @@
 						flex-direction: column;
 						align-items: flex-start;
 						justify-content: flex-end;
-						padding-right: var(--padding-sm);
+						padding-inline-end: var(--padding-sm);
 
 						> .customer-section {
 							margin-bottom: auto;
@@ -1302,19 +1302,19 @@
 							> .item-name {
 								@extend .nowrap;
 								font-weight: 500;
-								margin-right: var(--margin-md);
+								margin-inline-end: var(--margin-md);
 							}
 
 							> .item-qty {
 								font-weight: 500;
-								margin-left: auto;
+								margin-inline-start: auto;
 								font-size: small;
 							}
 
 							> .item-rate-disc {
 								display: flex;
-								text-align: right;
-								margin-left: var(--margin-md);
+								text-align: end;
+								margin-inline-start: var(--margin-md);
 								justify-content: flex-end;
 								font-size: small;
 
@@ -1324,7 +1324,7 @@
 
 								> .item-rate {
 									font-weight: 500;
-									margin-left: var(--margin-md);
+									margin-inline-start: var(--margin-md);
 								}
 							}
 						}
@@ -1383,27 +1383,41 @@
 	.point-of-sale-app {
 		grid-template-columns: repeat(1, minmax(0, 1fr));
 
-		> .items-selector {
-			grid-column: span 6 / span 1 !important;
-			> .items-container {
-				grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-			}
+		// The order summary also sets its desktop span inline.
+		> section {
+			grid-column: 1 / -1 !important;
+			min-width: 0;
 		}
 
-		> .item-details-container,
-		.customer-cart-container {
-			grid-column: span 6 / span 1;
+		> .items-selector > .items-container {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 
 		> .payment-container {
-			overflow: scroll;
-			> .fields-numpad-container {
-				flex-direction: column-reverse;
-				> .number-pad {
-					display: none;
-				}
-				> .fields-section {
+			overflow-y: auto;
+
+			> .payment-split-container {
+				flex-direction: column;
+
+				> .payment-container-left,
+				> .payment-container-right {
 					width: 100%;
+				}
+
+				> .payment-container-left .payment-modes {
+					min-height: auto;
+					height: auto;
+					max-height: 35vh;
+				}
+
+				> .payment-container-right .fields-numpad-container {
+					> .number-pad {
+						display: none;
+					}
+
+					> .fields-section {
+						padding-inline-start: 0;
+					}
 				}
 			}
 		}
@@ -1426,15 +1440,12 @@
 		}
 
 		.control-input-wrapper {
-			padding-left: 0.15rem;
+			padding-inline-start: 0.15rem;
 		}
 
 		.pay-amount {
-			margin-left: 0.2rem;
+			margin-inline-start: 0.2rem;
 		}
 
-		.past-order-list {
-			grid-column: span 6 / span 1;
-		}
 	}
 }

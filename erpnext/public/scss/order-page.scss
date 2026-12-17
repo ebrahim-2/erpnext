@@ -3,7 +3,7 @@
 		.page-content-wrapper {
 			.breadcrumb-container {
 				@media screen and (min-width: 567px) {
-					padding-left: var(--padding-sm);
+					padding-inline-start: var(--padding-sm);
 				}
 			}
 
@@ -97,15 +97,15 @@
 	}
 
 	.col-4 {
-		padding-right: 0;
+		padding-inline-end: 0;
 
 		.col-8 {
-			padding-left: 0;
-			padding-right: 0;
+			padding-inline-start: 0;
+			padding-inline-end: 0;
 		}
 
 		@media screen and (max-width: 567px) {
-			padding-left: 0;
+			padding-inline-start: 0;
 			flex: auto;
 			max-width: 100%;
 		}

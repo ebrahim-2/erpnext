@@ -20,8 +20,16 @@ frappe.setup.on("before_load", function () {
 	if (frappe.boot.hr_only_setup) {
 		slides = slides.filter((slide) => slide.name !== "persona");
 	}
+	if (erpnext.setup.is_arabic() && !frappe.boot.hr_only_setup) {
+		slides = [...slides, erpnext.setup.arabic_review];
+	}
 	slides.map(frappe.setup.add_slide);
 });
+
+erpnext.setup.is_arabic = function () {
+	const language = frappe.wizard?.values?.language || frappe.setup.data?.lang?.default_language;
+	return language && [frappe.setup.data?.lang?.codes_to_names?.ar, "Arabic", "ar"].includes(language);
+};
 
 erpnext.setup.slides_settings = [
 	{
@@ -37,29 +45,32 @@ erpnext.setup.slides_settings = [
 				fieldtype: "Select",
 				options: [
 					"",
-					"Manufacturing",
-					"Retail",
-					"Wholesale / Distribution",
-					"E-commerce",
-					"Services / Consulting",
-					"Construction / Real Estate",
-					"Technology / Software",
-					"Healthcare",
-					"Education",
-					"Agriculture",
-					"Food & Beverage",
-					"Non Profit",
-					"Other",
-				].join("\n"),
+					{ value: "Manufacturing", label: __("Manufacturing") },
+					{ value: "Retail", label: __("Retail") },
+					{ value: "Wholesale / Distribution", label: __("Wholesale / Distribution") },
+					{ value: "E-commerce", label: __("E-commerce") },
+					{ value: "Services / Consulting", label: __("Services / Consulting") },
+					{ value: "Construction / Real Estate", label: __("Construction / Real Estate") },
+					{ value: "Technology / Software", label: __("Technology / Software") },
+					{ value: "Healthcare", label: __("Healthcare") },
+					{ value: "Education", label: __("Education") },
+					{ value: "Agriculture", label: __("Agriculture") },
+					{ value: "Food & Beverage", label: __("Food & Beverage") },
+					{ value: "Non Profit", label: __("Non Profit") },
+					{ value: "Other", label: __("Other") },
+				],
 				reqd: 1,
 			},
 			{
 				fieldname: "persona_implementing_for",
 				label: __("Who are you setting this up for?"),
 				fieldtype: "Select",
-				options: ["", "My own business", "A company I work for", "A client I'm consulting for"].join(
-					"\n"
-				),
+				options: [
+					"",
+					{ value: "My own business", label: __("My own business") },
+					{ value: "A company I work for", label: __("A company I work for") },
+					{ value: "A client I'm consulting for", label: __("A client I'm consulting for") },
+				],
 			},
 			{
 				fieldname: "persona_company_size",
@@ -82,10 +93,10 @@ erpnext.setup.slides_settings = [
 					"Oracle NetSuite",
 					"Odoo",
 					"Xero",
-					"Excel / Spreadsheets",
-					"Nothing yet - starting fresh",
-					"Other",
-				].join("\n"),
+					{ value: "Excel / Spreadsheets", label: __("Excel / Spreadsheets") },
+					{ value: "Nothing yet - starting fresh", label: __("Nothing yet - starting fresh") },
+					{ value: "Other", label: __("Other") },
+				],
 			},
 			{
 				fieldtype: "Section Break",
@@ -97,6 +108,14 @@ erpnext.setup.slides_settings = [
 			{ fieldname: "module_manufacturing", label: __("Manufacturing"), fieldtype: "Check" },
 			{ fieldname: "module_projects", label: __("Project Management"), fieldtype: "Check" },
 		],
+
+		before_load: function () {
+			// Frappe reuses slide instances when the language changes.
+			const optional = ["persona_implementing_for", "persona_company_size", "persona_current_system"];
+			this.fields = erpnext.setup.slides_settings[0].fields.filter(
+				(field) => !erpnext.setup.is_arabic() || !optional.includes(field.fieldname)
+			);
+		},
 
 		onload: function (slide) {
 			this.bind_industry_modules(slide);
@@ -139,6 +158,7 @@ erpnext.setup.slides_settings = [
 			{ fieldtype: "Section Break" },
 			{
 				fieldname: "chart_of_accounts",
+				reqd: 1,
 				label: __("Chart of Accounts"),
 				options: "",
 				fieldtype: "Select",
@@ -155,8 +175,14 @@ erpnext.setup.slides_settings = [
 		},
 
 		before_show: function () {
-			this.load_chart_of_accounts(this);
-			this.set_fy_dates(this);
+			const country = frappe.wizard.values.country || frappe.defaults.get_default("country");
+			if (country && (this.region !== country || !this.get_input("chart_of_accounts").val())) {
+				this.region = country;
+				this.get_input("chart_of_accounts").empty();
+				this.get_field("chart_of_accounts").set_value("");
+				this.load_chart_of_accounts(this);
+				this.set_fy_dates(this);
+			}
 		},
 
 		validate: function () {
@@ -223,8 +249,12 @@ erpnext.setup.slides_settings = [
 					type: "GET",
 					args: { country: country, with_standard: true },
 					callback: function (r) {
-						if (r.message) {
-							slide.get_input("chart_of_accounts").empty().add_options(r.message);
+						if (slide.region === country && r.message?.length) {
+							const chart = slide.get_field("chart_of_accounts");
+							chart.df.options = r.message;
+							chart.last_options = null;
+							chart.set_options();
+							chart.set_value(r.message[0]);
 						}
 					},
 				});
@@ -246,14 +276,24 @@ erpnext.setup.slides_settings = [
 				me.charts_modal(slide, chart_template);
 			});
 
+			let suggested_abbr = "";
 			slide
 				.get_input("company_name")
 				.on("input", function () {
-					let parts = slide.get_input("company_name").val().split(" ");
-					let abbr = $.map(parts, function (p) {
-						return p ? p.substr(0, 1) : null;
-					}).join("");
-					slide.get_field("company_abbr").set_value(abbr.slice(0, 10).toUpperCase());
+					// Keep a custom abbreviation when the company name is edited.
+					let current = slide.get_input("company_abbr").val();
+					if (current && current !== suggested_abbr) return;
+
+					suggested_abbr = slide
+						.get_input("company_name")
+						.val()
+						.trim()
+						.split(/\s+/)
+						.map((word) => word.charAt(0))
+						.join("")
+						.toUpperCase()
+						.slice(0, 10);
+					slide.get_field("company_abbr").set_value(suggested_abbr);
 				})
 				.val(frappe.boot.sysdefaults.company_name || "")
 				.trigger("change");
@@ -325,13 +365,7 @@ erpnext.setup.slides_settings = [
 				},
 			});
 
-			// add class to show buttons side by side
-			const form_container = $(dialog.body).find("form");
-			const buttons = $(form_container).find(".frappe-control");
-			form_container.addClass("flex");
-			buttons.map((index, button) => {
-				$(button).css({ "margin-right": "1em" });
-			});
+			$(dialog.body).find("form").css({ display: "flex", flexWrap: "wrap", gap: "1em" });
 
 			dialog.show();
 			coa_tree.load_children(coa_tree.root_node, true); // expand all node trigger
@@ -379,4 +413,54 @@ erpnext.setup.fiscal_years = {
 	Singapore: ["04-01", "03-31"],
 	"South Africa": ["03-01", "02-28"],
 	"United Kingdom": ["04-01", "03-31"],
+};
+
+// Region presets are supplied by Frappe's country metadata and verified account templates.
+// Keep all selections visible before setup creates the company.
+erpnext.setup.arabic_review = {
+	name: "arabic_review",
+	title: "مراجعة إعدادات الشركة",
+	help: "راجع العملة والسنة المالية ودليل الحسابات. يمكنك الرجوع لتعديل أي اختيار قبل إنشاء الشركة.",
+	fields: [{ fieldtype: "HTML", fieldname: "summary" }],
+	before_show() {
+		const values = frappe.wizard.values;
+		const summary = this.get_field("summary").$wrapper.empty().attr({ dir: "rtl", lang: "ar" });
+		const modules = [
+			["accounting", "المحاسبة"],
+			["stock", "المخزون"],
+			["manufacturing", "التصنيع"],
+			["projects", "إدارة المشاريع"],
+		]
+			.filter(([id]) => Number(values["module_" + id]))
+			.map(([, label]) => label);
+		const rows = [
+			["اسم الشركة", values.company_name],
+			["الاختصار", values.company_abbr],
+			["البلد", __(values.country)],
+			["العملة", values.currency],
+			["المنطقة الزمنية", values.timezone],
+			["مجال النشاط", __(values.persona_industry)],
+			["الوحدات المختارة", modules.join("، ")],
+			[
+				"دليل الحسابات",
+				values.chart_of_accounts === "Standard"
+					? "دليل الحسابات القياسي"
+					: __(values.chart_of_accounts),
+			],
+			["بداية السنة المالية", values.fy_start_date],
+			["نهاية السنة المالية", values.fy_end_date],
+		];
+		const list = $('<dl class="erpnext-setup-summary">').appendTo(summary);
+		for (const [label, value] of rows) {
+			$("<dt>").text(label).appendTo(list);
+			$("<dd>")
+				.append($("<bdi>").text(value || "—"))
+				.appendTo(list);
+		}
+		$("<p>")
+			.text(
+				"تُستخدم اختيارات الوحدات لفهم احتياجاتك. راجع إعدادات الضرائب والمستودعات قبل إصدار أول فاتورة."
+			)
+			.appendTo(summary);
+	},
 };

@@ -1,0 +1,123 @@
+.arabic-desk {
+	--ink: #102e46;
+	--sea: #00665e;
+	margin: 0 auto;
+	padding-inline: 12px;
+	max-width: 620px;
+	color: var(--text-color);
+	font:
+		16px/1.65 "IBM Plex Sans Arabic",
+		"Outfit",
+		Tahoma,
+		sans-serif;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+.arabic-desk header {
+	background: var(--ink);
+	color: #fff;
+	padding: 20px;
+	border-radius: 16px 16px 0 0;
+	border-inline-start: 6px solid #f8cd75;
+}
+.arabic-desk header strong {
+	font-size: 23px;
+}
+.arabic-desk header div {
+	color: #def3f2;
+	font-variant-numeric: tabular-nums;
+}
+.arabic-desk .ad-content {
+	min-height: 50vh;
+	padding-bottom: 20px;
+}
+.arabic-desk h3 {
+	margin: 24px 0 10px;
+	font-size: 19px;
+}
+.arabic-desk p {
+	margin: 14px 0;
+	color: var(--text-muted);
+}
+.arabic-desk button {
+	color: inherit;
+	background: var(--card-bg);
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px;
+	width: 100%;
+	min-height: 52px;
+	border: 0;
+	border-bottom: 1px solid var(--border-color);
+	text-align: start;
+}
+.arabic-desk button:focus-visible {
+	outline: 3px solid #0089ff;
+	outline-offset: -3px;
+}
+.arabic-desk button:hover,
+.arabic-desk button[aria-current="page"] {
+	color: var(--sea);
+	background: #def3f2;
+}
+.arabic-desk .ad-entry {
+	justify-content: space-between;
+	font-variant-numeric: tabular-nums;
+}
+.arabic-desk small {
+	display: block;
+	color: var(--text-muted);
+}
+.arabic-desk nav {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	margin-block: 8px 16px;
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	background: var(--card-bg);
+
+	border-bottom: 1px solid var(--border-color);
+}
+.arabic-desk nav button {
+	flex-direction: column;
+	gap: 4px;
+	font-size: 14px;
+	padding: 10px 1px;
+}
+.arabic-desk nav button:nth-child(3) {
+	background: var(--sea);
+	color: white;
+	border-radius: 14px;
+}
+.arabic-desk nav button:nth-child(3)[aria-current="page"] {
+	box-shadow: inset 0 -5px #f8cd75;
+}
+
+.arabic-desk button .icon {
+	margin: 0;
+	flex: none;
+	--icon-stroke: currentColor;
+}
+.arabic-desk .ad-content > button {
+	justify-content: flex-start;
+	font-weight: 500;
+}
+.arabic-desk .ad-content > button .icon {
+	color: var(--edition-action, var(--sea));
+}
+.arabic-desk nav button {
+	border: none;
+}
+.arabic-desk :is(h3, strong, button) {
+	letter-spacing: normal;
+}
+.arabic-desk .ad-content > p,
+.arabic-desk [aria-live] {
+	line-height: 1.8;
+}
+.arabic-desk [aria-live]:not(:has(button)) {
+	padding: 16px 0;
+	color: var(--text-muted);
+}

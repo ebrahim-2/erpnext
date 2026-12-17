@@ -1,0 +1,294 @@
+<!-- Glyphs from Hugeicons Free 4.5.0, MIT. -->
+<!-- Dual-tone module icons for the desk dock and sidebar headers. Each symbol animates while its dock
+     tile is hovered, through the icon-motion custom properties the tile sets (see dock.scss).
+
+     This sprite is inserted into the page, so the style block below is a document stylesheet: it can
+     style the tiles that hold an icon as well as the shapes inside one. -->
+
+<svg id="erpnext-module-symbols" aria-hidden="true" style="display: none;" class="icon" xmlns="http://www.w3.org/2000/svg">
+	<style>
+		/* Tones. A symbol fills from --duotone-light and --duotone-dark. Only custom properties reach
+		   inside a use element, so the surface holding the icon sets them, and a symbol's own
+		   fallbacks are the resting tones it wears anywhere else.
+
+		   Hover is motion alone: a hovered dock tile keeps the resting tones. The active tile moves
+		   both tones one token darker (lighter, in the dark theme), the way Frappe Books marks its
+		   active icon. Books' own pair is two tokens on, which read as too heavy on the desk. A
+		   paler resting pair (ink-gray-2 / ink-gray-4) was tried and dropped: the roof all but
+		   vanished against the tray.
+
+		   The sidebar header never animates, so its hover changes nothing, with one exception. In the
+		   dark theme the header's hover fill is within a few levels of the resting light tone, and
+		   the roof would vanish into it, so there the light tone moves up one token.
+
+		   Every value is a frappe-ui ink token (https://ui.frappe.io/docs/foundations/colors), the
+		   set meant for text and icons. A token already changes with the theme, but the ink scale is
+		   not the same shape in both, so where one name does not land on the right grey in each,
+		   light-dark() picks a token per theme.
+		     rest           light: ink-gray-3 / ink-gray-5     dark: ink-gray-3 / ink-gray-6
+		     dock hover     as rest
+		     header hover   light: as rest                     dark: ink-gray-4 / ink-gray-6
+		     active         light: ink-gray-4 / ink-gray-6     dark: ink-gray-4 / ink-gray-7 */
+		.shell-header:hover .header-logo,
+		.shell-header.hover .header-logo {
+			--duotone-light: light-dark(var(--ink-gray-3), var(--ink-gray-4));
+		}
+		.dock-item--duotone.active {
+			--duotone-light: var(--ink-gray-4);
+			--duotone-dark: light-dark(var(--ink-gray-6), var(--ink-gray-7));
+		}
+		/* The smoke waits for its tile: the dock sets --icon-motion while an item is hovered. Puffs
+		   leave the stack, swell and drift off. */
+		.factory-smoke {
+			opacity: var(--icon-motion-opacity, 0);
+			transition: opacity 0.25s ease;
+		}
+		.factory-smoke circle {
+			transform-box: fill-box;
+			transform-origin: center;
+			opacity: 0;
+			animation: factory-smoke 2.1s ease-out infinite;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		@keyframes factory-smoke {
+			0% { transform: translate(0, 0) scale(0.5); opacity: 0; }
+			15% { opacity: 1; }
+			100% { transform: translate(2.6px, -6.5px) scale(1.9); opacity: 0; }
+		}
+		/* The display shows its number at rest, and types it in, digit by digit, while hovered. */
+		.calculator-digits {
+			opacity: calc(1 - var(--icon-motion-opacity, 0));
+		}
+		.calculator-typing {
+			opacity: var(--icon-motion-opacity, 0);
+		}
+		.calculator-typing rect {
+			animation: calculator-digit 2s ease-out infinite backwards;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		@keyframes calculator-digit {
+			0%, 5% { opacity: 0; }
+			10%, 75% { opacity: 1; }
+			80%, 100% { opacity: 0; }
+		}
+		/* The shop door swings open on its left hinge while hovered, and shuts again after. */
+		.storefront-door {
+			transform-box: fill-box;
+			transform-origin: left center;
+			transform: scaleX(calc(1 - 0.75 * var(--icon-motion-opacity, 0)));
+			transition: transform 0.3s ease;
+		}
+		/* The plan redraws itself while hovered: each bar grows out from its start, one after another. */
+		.gantt-bars {
+			opacity: calc(1 - var(--icon-motion-opacity, 0));
+		}
+		.gantt-bars-moving {
+			opacity: var(--icon-motion-opacity, 0);
+		}
+		.gantt-bars-moving rect {
+			transform-box: fill-box;
+			transform-origin: left center;
+			animation: gantt-bar 2s ease-out infinite backwards;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		@keyframes gantt-bar {
+			0% { transform: scaleX(0); }
+			25%, 85% { transform: scaleX(1); }
+			100% { transform: scaleX(1); }
+		}
+		/* The cart rolls forward and back while hovered, its load bumping on the way. */
+		.cart-body {
+			animation: cart-roll 1.4s ease-in-out infinite;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		.cart-load {
+			animation: cart-load 1.4s ease-in-out infinite;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		@keyframes cart-roll {
+			0%, 100% { transform: translateX(0); }
+			50% { transform: translateX(1.5px); }
+		}
+		@keyframes cart-load {
+			0%, 45%, 100% { transform: translateY(0); }
+			55% { transform: translateY(-1px); }
+			65% { transform: translateY(0); }
+		}
+		/* A box is shelved while hovered: the new one slides in from the right and settles. */
+		.shelf-new {
+			opacity: calc(1 - var(--icon-motion-opacity, 0));
+		}
+		.shelf-new-moving {
+			opacity: var(--icon-motion-opacity, 0);
+		}
+		.shelf-new-moving g {
+			animation: shelf-stock 1.8s infinite backwards;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		@keyframes shelf-stock {
+			0% { transform: translateX(7px); opacity: 0; animation-timing-function: ease-out; }
+			15% { opacity: 1; }
+			40% { transform: translateX(-0.6px); animation-timing-function: ease-in-out; }
+			50%, 85% { transform: translateX(0); opacity: 1; }
+			100% { transform: translateX(0); opacity: 0; }
+		}
+		/* A building, a house and a money bag drop into the open hand, one after another, while hovered. */
+		.asset-hand-items {
+			opacity: calc(1 - var(--icon-motion-opacity, 0));
+		}
+		.asset-hand-items-moving {
+			opacity: var(--icon-motion-opacity, 0);
+		}
+		.asset-hand-items-moving > g {
+			animation: asset-hand-drop 2s infinite backwards;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		@keyframes asset-hand-drop {
+			0% { transform: translateY(-5px); opacity: 0; animation-timing-function: ease-out; }
+			20% { transform: translateY(0); opacity: 1; animation-timing-function: ease-out; }
+			26% { transform: translateY(-0.8px); animation-timing-function: ease-in; }
+			32%, 85% { transform: translateY(0); opacity: 1; }
+			100% { transform: translateY(0); opacity: 0; }
+		}
+		/* While hovered, current runs up the cable, through the plug and out along both prongs,
+		   and the sparks show only once it reaches their tips. */
+		.plug-current,
+		.plug-spark {
+			opacity: var(--icon-motion-opacity, 0);
+		}
+		.plug-current rect,
+		.plug-spark path {
+			animation: 1.6s infinite backwards;
+			animation-play-state: var(--icon-motion, paused);
+		}
+		.plug-current .plug-cord {
+			animation-name: plug-cord;
+			animation-timing-function: ease-in;
+		}
+		.plug-current .plug-prong {
+			animation-name: plug-prong;
+			animation-timing-function: ease-in;
+		}
+		.plug-spark path {
+			transform-box: fill-box;
+			transform-origin: center bottom;
+			animation-name: plug-spark;
+			animation-timing-function: ease-out;
+		}
+		@keyframes plug-cord {
+			0% { transform: translateY(0); opacity: 0; }
+			5% { opacity: 1; }
+			28% { transform: translateY(-2.7px); opacity: 1; }
+			32%, 100% { transform: translateY(-2.7px); opacity: 0; }
+		}
+		@keyframes plug-prong {
+			0%, 30% { transform: translateY(0); opacity: 0; }
+			34% { opacity: 1; }
+			55% { transform: translateY(-3.4px); opacity: 1; }
+			60%, 100% { transform: translateY(-3.4px); opacity: 0; }
+		}
+		@keyframes plug-spark {
+			0%, 55% { transform: scale(0); opacity: 0; }
+			65% { transform: scale(1.3); opacity: 1; }
+			80% { transform: scale(1); opacity: 1; }
+			92%, 100% { transform: scale(0); opacity: 0; }
+		}
+		/* The quality seal alone at rest. While hovered, a shipping box rises in and the seal is pinned onto the right
+		   end of its lid, and stays there. On leave the seal lifts back off first and the box sinks away after it.
+		   Both follow --icon-motion-opacity through transitions, so leaving mid-way simply reverses from there. */
+		.quality-seal-box {
+			transform-box: view-box;
+			opacity: var(--icon-motion-opacity, 0);
+			transform: translateY(calc((1 - var(--icon-motion-opacity, 0)) * 3px));
+			transition: opacity 0.3s ease, transform 0.4s ease;
+			transition-delay: calc((1 - var(--icon-motion-opacity, 0)) * 0.25s);
+		}
+		.quality-seal-badge {
+			transform-box: view-box;
+			transform-origin: 0 0;
+			transform: translate(calc(var(--icon-motion-opacity, 0) * 14.16px), calc(var(--icon-motion-opacity, 0) * 5.36px))
+				scale(calc(1 - var(--icon-motion-opacity, 0) * 0.63));
+			transition: transform 0.5s cubic-bezier(0.34, 1.3, 0.64, 1);
+			transition-delay: calc(var(--icon-motion-opacity, 0) * 0.15s);
+		}
+		/* A closed pocket knife at rest. While hovered its blade and saw swing open on their pivots, and they fold
+		   back when the pointer leaves. Both follow --icon-motion-opacity through transitions, so leaving part-way
+		   simply folds them back from where they are. */
+		.knife-blade,
+		.knife-saw {
+			transform-box: view-box;
+			transform: rotate(calc(var(--icon-motion-opacity, 0) * 60deg));
+			transition: transform 0.45s cubic-bezier(0.34, 1.4, 0.64, 1);
+		}
+		.knife-blade {
+			transform-origin: 18px 9.3px;
+			transition-delay: calc((1 - var(--icon-motion-opacity, 0)) * 0.08s);
+		}
+		.knife-saw {
+			transform-origin: 6px 17.7px;
+			transition-delay: calc(var(--icon-motion-opacity, 0) * 0.12s);
+		}
+		/* Three sliders at rest. While hovered each knob slides to a new setting, a little after the one
+		   above it, and they slide back when the pointer leaves. They follow --icon-motion-opacity through
+		   transitions, so leaving part-way simply returns them from where they are. */
+		.sliders-knob {
+			transform-box: view-box;
+			transform: translateX(calc(var(--icon-motion-opacity, 0) * var(--sliders-travel)));
+			transition: transform 0.5s cubic-bezier(0.34, 1.3, 0.64, 1);
+		}
+		.sliders-knob:nth-of-type(1) { --sliders-travel: 7px; }
+		.sliders-knob:nth-of-type(2) {
+			--sliders-travel: -7px;
+			transition-delay: 0.06s;
+		}
+		.sliders-knob:nth-of-type(3) {
+			--sliders-travel: 5px;
+			transition-delay: 0.12s;
+		}
+		@media (prefers-reduced-motion: reduce) {
+			.factory-smoke circle,
+			.calculator-typing rect,
+			.gantt-bars-moving rect,
+			.cart-body,
+			.cart-load,
+			.shelf-new-moving g,
+			.asset-hand-items-moving > g,
+			.plug-current rect,
+			.plug-spark path { animation: none; }
+			.storefront-door { transition: none; }
+			.quality-seal-box,
+			.quality-seal-badge,
+			.knife-blade,
+			.knife-saw,
+			.sliders-knob { transition: none; }
+		}
+	</style>
+	<!-- Optically balanced rather than box-centred: the roof is the light tone and the chimney is thin, so
+	     the dark wall is what the eye weighs. The ground line is at 19.75, which sits the building on a
+	     14px label's descender line in the 28px sidebar mark and centres the mass in a dock tile. -->
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-factory-duotone"><path d="M2.057 19.874L4.005 4.701C4.183 3.314 4.535 3 5.956 3C7.378 3 7.73 3.314 7.908 4.701L10 21H3.06C2.525 21 2.258 21 2.107 20.831C1.956 20.661 1.99 20.399 2.057 19.874Z"/><path d="M10.154 21H21C21.471 21 21.707 21 21.854 20.854C22 20.707 22 20.471 22 20V7L17.64 10.633C16.931 11.225 16.576 11.52 16.288 11.385C16 11.25 16 10.789 16 9.865V7L11.552 10.235C11.03 10.614 10.77 10.804 10.468 10.902C10.167 11 9.844 11 9.199 11H9"/><path d="M4 6H8"/><path d="M12 15L14 15"/><path d="M17 15H19"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-calculator-duotone"><path d="M4 10H20"/><path d="M12 13.875V14M16 13.875V14M8 13.875V14M12.25 14C12.25 13.862 12.138 13.75 12 13.75C11.862 13.75 11.75 13.862 11.75 14C11.75 14.138 11.862 14.25 12 14.25C12.138 14.25 12.25 14.138 12.25 14ZM16.25 14C16.25 13.862 16.138 13.75 16 13.75C15.862 13.75 15.75 13.862 15.75 14C15.75 14.138 15.862 14.25 16 14.25C16.138 14.25 16.25 14.138 16.25 14ZM8.25 14C8.25 13.862 8.138 13.75 8 13.75C7.862 13.75 7.75 13.862 7.75 14C7.75 14.138 7.862 14.25 8 14.25C8.138 14.25 8.25 14.138 8.25 14Z"/><path d="M12 17.875V18M16 17.875V18M8 17.875V18M12.25 18C12.25 17.862 12.138 17.75 12 17.75C11.862 17.75 11.75 17.862 11.75 18C11.75 18.138 11.862 18.25 12 18.25C12.138 18.25 12.25 18.138 12.25 18ZM16.25 18C16.25 17.862 16.138 17.75 16 17.75C15.862 17.75 15.75 17.862 15.75 18C15.75 18.138 15.862 18.25 16 18.25C16.138 18.25 16.25 18.138 16.25 18ZM8.25 18C8.25 17.862 8.138 17.75 8 17.75C7.862 17.75 7.75 17.862 7.75 18C7.75 18.138 7.862 18.25 8 18.25C8.138 18.25 8.25 18.138 8.25 18Z"/><path d="M13 6L16 6"/><path d="M20 9V15C20 18.3 20 19.95 18.975 20.975C17.95 22 16.3 22 13 22H11C7.7 22 6.05 22 5.025 20.975C4 19.95 4 18.3 4 15V9C4 5.7 4 4.05 5.025 3.025C6.05 2 7.7 2 11 2H13C16.3 2 17.95 2 18.975 3.025C20 4.05 20 5.7 20 9Z"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-storefront-duotone"><path d="M3.5 10V15C3.5 17.828 3.5 19.242 4.379 20.121C5.257 21 6.672 21 9.5 21H14.5C17.328 21 18.743 21 19.621 20.121C20.5 19.242 20.5 17.828 20.5 15V10"/><path d="M8 18H16"/><path d="M17 7.502C17 8.882 15.881 10 14.5 10C13.119 10 12 8.88 12 7.5C12 8.88 10.881 10 9.5 10C8.119 10 7 8.88 7 7.5C7 8.88 5.827 10 4.379 10C3.6 10 2.9 9.675 2.42 9.161C1.595 8.276 2.126 6.974 2.814 5.988L3.202 5.458C4.084 4.252 4.525 3.65 5.165 3.325C5.805 3 6.552 3 8.046 3L15.955 3.001C17.448 3.001 18.195 3.001 18.835 3.326C19.475 3.651 19.916 4.254 20.797 5.459L21.186 5.99C21.874 6.976 22.405 8.277 21.58 9.162C21.1 9.677 20.4 10.002 19.621 10.002C18.173 10.002 17 8.882 17 7.502Z"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-gantt-chart-duotone"><path d="M11 6H19M7 11H14M13 16H19"/><path d="M3 3V13C3 16.771 3 18.657 4.172 19.828C5.343 21 7.229 21 11 21H21"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-shopping-cart-duotone"><path d="M10.5 20.25C10.5 20.664 10.164 21 9.75 21C9.336 21 9 20.664 9 20.25C9 19.836 9.336 19.5 9.75 19.5C10.164 19.5 10.5 19.836 10.5 20.25Z"/><path d="M19 20.25C19 20.664 18.664 21 18.25 21C17.836 21 17.5 20.664 17.5 20.25C17.5 19.836 17.836 19.5 18.25 19.5C18.664 19.5 19 19.836 19 20.25Z"/><path d="M2 3H2.207C3.531 3 4.194 3 4.625 3.402C5.057 3.804 5.105 4.465 5.199 5.786L5.45 9.305C5.592 11.294 5.663 12.288 5.965 13.096C6.625 14.868 8.082 16.224 9.896 16.757C10.724 17 11.727 17 13.732 17C15.837 17 16.89 17 17.742 16.742C19.659 16.16 21.16 14.659 21.742 12.742C22 11.89 22 10.843 22 8.75C22 8.052 22 7.703 21.914 7.419C21.72 6.78 21.22 6.28 20.581 6.086C20.297 6 19.948 6 19.25 6H5.5"/><path d="M16 10V13M11 10V13"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-shelf-rack-duotone"><path d="M7 22V14C7 12.114 7 11.172 7.586 10.586C8.172 10 9.114 10 11 10H13C14.886 10 15.828 10 16.414 10.586C17 11.172 17 12.114 17 14V22H7Z"/><path d="M7 14H17"/><path d="M7 18H17"/><path d="M18.129 5.232L15.129 3.397C13.606 2.466 12.844 2 12 2C11.156 2 10.394 2.466 8.871 3.397L5.871 5.232C4.468 6.09 3.767 6.519 3.383 7.203C3 7.888 3 8.71 3 10.356V15.995C3 18.826 3 20.241 3.879 21.121C4.757 22 6.172 22 9 22H15C17.828 22 19.243 22 20.121 21.121C21 20.241 21 18.826 21 15.995V10.356C21 8.71 21 7.888 20.617 7.203C20.233 6.519 19.532 6.09 18.129 5.232Z"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-asset-hand-duotone"><path d="M10.5 14.5H7.5C6.557 14.5 6.086 14.5 5.793 14.793C5.5 15.086 5.5 15.557 5.5 16.5V16.5C5.5 17.443 5.5 17.914 5.793 18.207C6.086 18.5 6.557 18.5 7.5 18.5H10.5C11.443 18.5 11.914 18.5 12.207 18.207C12.5 17.914 12.5 17.443 12.5 16.5V16.5C12.5 15.557 12.5 15.086 12.207 14.793C11.914 14.5 11.443 14.5 10.5 14.5Z"/><path d="M21.5 13.5V8.5C21.5 7.509 21.5 7.013 21.346 6.551C21.192 6.089 20.895 5.693 20.3 4.9C19.417 3.722 18.975 3.133 18.342 2.817C17.708 2.5 16.972 2.5 15.5 2.5H8.5C7.028 2.5 6.292 2.5 5.658 2.817C5.025 3.133 4.583 3.722 3.7 4.9C3.105 5.693 2.808 6.089 2.654 6.551C2.5 7.013 2.5 7.509 2.5 8.5V13.5C2.5 17.271 2.5 19.157 3.672 20.328C4.843 21.5 6.729 21.5 10.5 21.5H13.5C17.271 21.5 19.157 21.5 20.328 20.328C21.5 19.157 21.5 17.271 21.5 13.5Z"/><path d="M3 6.5H21"/><path d="M14.5 6.5H9.5L10.5 2.5H13.5L14.5 6.5Z"/><path d="M14.5 6.5V8.5C14.5 9.443 14.5 9.914 14.207 10.207C13.914 10.5 13.443 10.5 12.5 10.5H11.5C10.557 10.5 10.086 10.5 9.793 10.207C9.5 9.914 9.5 9.443 9.5 8.5V6.5"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-plug-duotone"><path d="M15.5 2V6M8.5 6V2"/><path d="M6.004 7.613C5.937 6.743 6.64 6 7.53 6H16.47C17.36 6 18.063 6.743 17.995 7.613L17.812 9.992C17.68 11.702 17.101 13.35 16.132 14.777L15.531 15.662C14.964 16.498 14.008 17 12.984 17H11.016C9.992 17 9.036 16.498 8.469 15.662L7.868 14.777C6.899 13.35 6.32 11.702 6.188 9.992L6.004 7.613Z"/><path d="M12 17V22"/><path d="M11 9H13"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-quality-seal-duotone"><path d="M12 19C10.179 19 8.631 19.872 8.065 21.033C7.821 21.533 8.301 22 8.876 22H15.124C15.699 22 16.179 21.533 15.935 21.033C15.368 19.872 13.821 19 12 19Z"/><path d="M12 16L11.988 19"/><path d="M12 16C15.334 16 16.819 12.696 17.481 9.474C17.818 7.833 17.942 6.07 17.987 4.491C17.992 4.302 17.996 4.115 18 3.931C18.019 2.865 17.116 2 16.009 2L7.991 2C6.884 2 5.981 2.864 6 3.931C6.004 4.108 6.008 4.289 6.013 4.472C6.057 6.056 6.18 7.826 6.519 9.474C7.18 12.696 8.666 16 12 16Z"/><path d="M18 4.5L19.445 4.687C20.906 4.877 22 6.122 22 7.596C22 8.994 21.013 10.197 19.642 10.472L17.5 11"/><path d="M6 4.5L4.555 4.687C3.094 4.877 2 6.122 2 7.596C2 8.994 2.987 10.197 4.358 10.472L6.5 11"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-pocket-knife-duotone"><path d="M13 11L18 6"/><path d="M19 7L17 5L19.5 3.5L20.5 4.5L19 7Z"/><path d="M4.025 8.975C3.014 7.964 2.751 6.488 3.235 5.235L4.657 6.657H6.657V4.657L5.235 3.235C6.488 2.751 7.964 3.014 8.975 4.025C9.986 5.036 10.249 6.513 9.764 7.766L16.234 14.236C17.487 13.751 18.963 14.014 19.975 15.025C20.986 16.036 21.249 17.512 20.765 18.765L19.343 17.343H17.343V19.343L18.765 20.765C17.512 21.249 16.036 20.986 15.025 19.975C14.014 18.964 13.751 17.489 14.235 16.237L7.763 9.765C6.511 10.249 5.036 9.985 4.025 8.975Z"/><path d="M12.203 14.5L6.599 20.104C6.071 20.632 5.215 20.632 4.688 20.104L3.896 19.312C3.368 18.785 3.368 17.929 3.896 17.401L9.5 11.797"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-sliders-duotone"><path d="M3 12H11"/><path d="M14 5L21 5"/><path d="M12 19L21 19"/><path d="M3 5H10M10 5V3M10 5V7"/><path d="M3 19H8M8 19V17M8 19V21"/><path d="M15 12L21 12M15 12V10M15 12V14"/></symbol>
+
+	<!-- Soft module icons: drawn in the holder's currentColor, painted by the soft-icon classes in common/icons.scss. -->
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-sliders-soft"><path d="M3 12H11"/><path d="M14 5L21 5"/><path d="M12 19L21 19"/><path d="M3 5H10M10 5V3M10 5V7"/><path d="M3 19H8M8 19V17M8 19V21"/><path d="M15 12L21 12M15 12V10M15 12V14"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-calculator-soft"><path d="M4 10H20"/><path d="M12 13.875V14M16 13.875V14M8 13.875V14M12.25 14C12.25 13.862 12.138 13.75 12 13.75C11.862 13.75 11.75 13.862 11.75 14C11.75 14.138 11.862 14.25 12 14.25C12.138 14.25 12.25 14.138 12.25 14ZM16.25 14C16.25 13.862 16.138 13.75 16 13.75C15.862 13.75 15.75 13.862 15.75 14C15.75 14.138 15.862 14.25 16 14.25C16.138 14.25 16.25 14.138 16.25 14ZM8.25 14C8.25 13.862 8.138 13.75 8 13.75C7.862 13.75 7.75 13.862 7.75 14C7.75 14.138 7.862 14.25 8 14.25C8.138 14.25 8.25 14.138 8.25 14Z"/><path d="M12 17.875V18M16 17.875V18M8 17.875V18M12.25 18C12.25 17.862 12.138 17.75 12 17.75C11.862 17.75 11.75 17.862 11.75 18C11.75 18.138 11.862 18.25 12 18.25C12.138 18.25 12.25 18.138 12.25 18ZM16.25 18C16.25 17.862 16.138 17.75 16 17.75C15.862 17.75 15.75 17.862 15.75 18C15.75 18.138 15.862 18.25 16 18.25C16.138 18.25 16.25 18.138 16.25 18ZM8.25 18C8.25 17.862 8.138 17.75 8 17.75C7.862 17.75 7.75 17.862 7.75 18C7.75 18.138 7.862 18.25 8 18.25C8.138 18.25 8.25 18.138 8.25 18Z"/><path d="M13 6L16 6"/><path d="M20 9V15C20 18.3 20 19.95 18.975 20.975C17.95 22 16.3 22 13 22H11C7.7 22 6.05 22 5.025 20.975C4 19.95 4 18.3 4 15V9C4 5.7 4 4.05 5.025 3.025C6.05 2 7.7 2 11 2H13C16.3 2 17.95 2 18.975 3.025C20 4.05 20 5.7 20 9Z"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-storefront-soft"><path d="M3.5 10V15C3.5 17.828 3.5 19.242 4.379 20.121C5.257 21 6.672 21 9.5 21H14.5C17.328 21 18.743 21 19.621 20.121C20.5 19.242 20.5 17.828 20.5 15V10"/><path d="M8 18H16"/><path d="M17 7.502C17 8.882 15.881 10 14.5 10C13.119 10 12 8.88 12 7.5C12 8.88 10.881 10 9.5 10C8.119 10 7 8.88 7 7.5C7 8.88 5.827 10 4.379 10C3.6 10 2.9 9.675 2.42 9.161C1.595 8.276 2.126 6.974 2.814 5.988L3.202 5.458C4.084 4.252 4.525 3.65 5.165 3.325C5.805 3 6.552 3 8.046 3L15.955 3.001C17.448 3.001 18.195 3.001 18.835 3.326C19.475 3.651 19.916 4.254 20.797 5.459L21.186 5.99C21.874 6.976 22.405 8.277 21.58 9.162C21.1 9.677 20.4 10.002 19.621 10.002C18.173 10.002 17 8.882 17 7.502Z"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-shopping-cart-soft"><path d="M10.5 20.25C10.5 20.664 10.164 21 9.75 21C9.336 21 9 20.664 9 20.25C9 19.836 9.336 19.5 9.75 19.5C10.164 19.5 10.5 19.836 10.5 20.25Z"/><path d="M19 20.25C19 20.664 18.664 21 18.25 21C17.836 21 17.5 20.664 17.5 20.25C17.5 19.836 17.836 19.5 18.25 19.5C18.664 19.5 19 19.836 19 20.25Z"/><path d="M2 3H2.207C3.531 3 4.194 3 4.625 3.402C5.057 3.804 5.105 4.465 5.199 5.786L5.45 9.305C5.592 11.294 5.663 12.288 5.965 13.096C6.625 14.868 8.082 16.224 9.896 16.757C10.724 17 11.727 17 13.732 17C15.837 17 16.89 17 17.742 16.742C19.659 16.16 21.16 14.659 21.742 12.742C22 11.89 22 10.843 22 8.75C22 8.052 22 7.703 21.914 7.419C21.72 6.78 21.22 6.28 20.581 6.086C20.297 6 19.948 6 19.25 6H5.5"/><path d="M16 10V13M11 10V13"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-shelf-rack-soft"><path d="M7 22V14C7 12.114 7 11.172 7.586 10.586C8.172 10 9.114 10 11 10H13C14.886 10 15.828 10 16.414 10.586C17 11.172 17 12.114 17 14V22H7Z"/><path d="M7 14H17"/><path d="M7 18H17"/><path d="M18.129 5.232L15.129 3.397C13.606 2.466 12.844 2 12 2C11.156 2 10.394 2.466 8.871 3.397L5.871 5.232C4.468 6.09 3.767 6.519 3.383 7.203C3 7.888 3 8.71 3 10.356V15.995C3 18.826 3 20.241 3.879 21.121C4.757 22 6.172 22 9 22H15C17.828 22 19.243 22 20.121 21.121C21 20.241 21 18.826 21 15.995V10.356C21 8.71 21 7.888 20.617 7.203C20.233 6.519 19.532 6.09 18.129 5.232Z"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-factory-soft"><path d="M2.057 19.874L4.005 4.701C4.183 3.314 4.535 3 5.956 3C7.378 3 7.73 3.314 7.908 4.701L10 21H3.06C2.525 21 2.258 21 2.107 20.831C1.956 20.661 1.99 20.399 2.057 19.874Z"/><path d="M10.154 21H21C21.471 21 21.707 21 21.854 20.854C22 20.707 22 20.471 22 20V7L17.64 10.633C16.931 11.225 16.576 11.52 16.288 11.385C16 11.25 16 10.789 16 9.865V7L11.552 10.235C11.03 10.614 10.77 10.804 10.468 10.902C10.167 11 9.844 11 9.199 11H9"/><path d="M4 6H8"/><path d="M12 15L14 15"/><path d="M17 15H19"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-gantt-chart-soft"><path d="M11 6H19M7 11H14M13 16H19"/><path d="M3 3V13C3 16.771 3 18.657 4.172 19.828C5.343 21 7.229 21 11 21H21"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-asset-hand-soft"><path d="M10.5 14.5H7.5C6.557 14.5 6.086 14.5 5.793 14.793C5.5 15.086 5.5 15.557 5.5 16.5V16.5C5.5 17.443 5.5 17.914 5.793 18.207C6.086 18.5 6.557 18.5 7.5 18.5H10.5C11.443 18.5 11.914 18.5 12.207 18.207C12.5 17.914 12.5 17.443 12.5 16.5V16.5C12.5 15.557 12.5 15.086 12.207 14.793C11.914 14.5 11.443 14.5 10.5 14.5Z"/><path d="M21.5 13.5V8.5C21.5 7.509 21.5 7.013 21.346 6.551C21.192 6.089 20.895 5.693 20.3 4.9C19.417 3.722 18.975 3.133 18.342 2.817C17.708 2.5 16.972 2.5 15.5 2.5H8.5C7.028 2.5 6.292 2.5 5.658 2.817C5.025 3.133 4.583 3.722 3.7 4.9C3.105 5.693 2.808 6.089 2.654 6.551C2.5 7.013 2.5 7.509 2.5 8.5V13.5C2.5 17.271 2.5 19.157 3.672 20.328C4.843 21.5 6.729 21.5 10.5 21.5H13.5C17.271 21.5 19.157 21.5 20.328 20.328C21.5 19.157 21.5 17.271 21.5 13.5Z"/><path d="M3 6.5H21"/><path d="M14.5 6.5H9.5L10.5 2.5H13.5L14.5 6.5Z"/><path d="M14.5 6.5V8.5C14.5 9.443 14.5 9.914 14.207 10.207C13.914 10.5 13.443 10.5 12.5 10.5H11.5C10.557 10.5 10.086 10.5 9.793 10.207C9.5 9.914 9.5 9.443 9.5 8.5V6.5"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-quality-seal-soft"><path d="M12 19C10.179 19 8.631 19.872 8.065 21.033C7.821 21.533 8.301 22 8.876 22H15.124C15.699 22 16.179 21.533 15.935 21.033C15.368 19.872 13.821 19 12 19Z"/><path d="M12 16L11.988 19"/><path d="M12 16C15.334 16 16.819 12.696 17.481 9.474C17.818 7.833 17.942 6.07 17.987 4.491C17.992 4.302 17.996 4.115 18 3.931C18.019 2.865 17.116 2 16.009 2L7.991 2C6.884 2 5.981 2.864 6 3.931C6.004 4.108 6.008 4.289 6.013 4.472C6.057 6.056 6.18 7.826 6.519 9.474C7.18 12.696 8.666 16 12 16Z"/><path d="M18 4.5L19.445 4.687C20.906 4.877 22 6.122 22 7.596C22 8.994 21.013 10.197 19.642 10.472L17.5 11"/><path d="M6 4.5L4.555 4.687C3.094 4.877 2 6.122 2 7.596C2 8.994 2.987 10.197 4.358 10.472L6.5 11"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-handshake-soft"><path d="M14.5 8.5C13.633 8.933 11.112 9.667 8.632 9.594C7.98 9.575 7.5 9.015 7.5 8.363C7.5 7.839 7.81 7.363 8.281 7.133C9.284 6.64 10.867 5.818 12.271 5.059C13.123 4.598 13.55 4.367 13.873 4.258C14.738 3.966 15.435 3.955 16.31 4.219C16.636 4.318 17.028 4.514 17.812 4.906L18.717 5.358C18.788 5.394 18.824 5.412 18.861 5.427C18.956 5.465 19.055 5.488 19.157 5.496C19.196 5.5 19.236 5.5 19.317 5.5C19.952 5.5 20.27 5.5 20.53 5.571C21.21 5.758 21.741 6.289 21.928 6.969C22 7.23 22 7.547 22 8.183V13.714C22 14.424 21.424 14.999 20.714 14.999C20.575 14.999 20.44 15.045 20.329 15.128L20 15.374C19.307 15.895 18.96 16.155 18.562 16.305C18.487 16.334 18.411 16.359 18.334 16.381C17.925 16.5 17.492 16.5 16.625 16.5H14"/><path d="M14.5 8.499L17.571 11.977C18.091 12.549 18.07 13.429 17.524 13.975C16.958 14.541 16.042 14.541 15.476 13.975C16.029 14.527 16.052 15.447 15.5 15.999C14.948 16.551 14.052 16.551 13.5 15.999L13 15.499C13.552 16.051 13.552 16.947 13 17.499C12.448 18.051 11.552 18.051 11 17.499C11.552 18.051 11.552 18.947 11 19.499L10.939 19.56C10.658 19.841 10.277 19.999 9.879 19.999H9.75C9.27 19.999 8.809 19.808 8.47 19.469L4.414 15.413C4.149 15.148 3.789 14.999 3.414 14.999C2.633 14.999 2 14.366 2 13.585L2 9.499C2 7.613 2 6.671 2.586 6.085C3.172 5.499 4.114 5.499 6 5.499L11 5.499"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-headset-soft"><path d="M15 12C15 10.895 15.895 10 17 10C19.209 10 21 11.791 21 14C21 16.209 19.209 18 17 18C15.895 18 15 17.105 15 16V12Z"/><path d="M9 12C9 10.895 8.105 10 7 10C4.791 10 3 11.791 3 14C3 16.209 4.791 18 7 18C8.105 18 9 17.105 9 16V12Z"/><path d="M3 14V11C3 6.029 7.029 2 12 2C16.971 2 21 6.029 21 11V15.846C21 17.855 21 18.859 20.648 19.642C20.247 20.533 19.533 21.247 18.642 21.648C17.859 22 16.855 22 14.846 22H12"/></symbol>
+	<symbol fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24" id="icon-portal-user-soft"><path d="M18.498 19.151C17.338 17.402 15.295 16.201 12.931 16.057L11.998 16C11.665 16.008 11.355 16.019 11.062 16.032C8.717 16.138 6.666 17.38 5.5 19.151"/><path d="M14.996 10C14.996 11.657 13.653 13 11.996 13C10.339 13 8.996 11.657 8.996 10C8.996 8.343 10.339 7 11.996 7C13.653 7 14.996 8.343 14.996 10Z"/><path d="M22 12C22 17.523 17.523 22 12 22C6.477 22 2 17.523 2 12C2 6.477 6.477 2 12 2C17.523 2 22 6.477 22 12Z"/></symbol>
+</svg>

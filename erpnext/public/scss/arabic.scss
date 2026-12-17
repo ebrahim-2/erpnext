@@ -1,0 +1,84 @@
+/* outfit-latin-ext-wght-normal */
+@font-face {
+	font-family: "Outfit";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 900;
+	src: url(/assets/erpnext/fonts/outfit/outfit-latin-ext-wght-normal.woff2) format("woff2-variations");
+	unicode-range:
+		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+		U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* outfit-latin-wght-normal */
+@font-face {
+	font-family: "Outfit";
+	font-style: normal;
+	font-display: swap;
+	font-weight: 100 900;
+	src: url(/assets/erpnext/fonts/outfit/outfit-latin-wght-normal.woff2) format("woff2-variations");
+	unicode-range:
+		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+		U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+// IBM Plex Sans Arabic, Arabic subsets from Fontsource 5.3.1 (SIL OFL 1.1).
+@each $weight in 400, 500, 600, 700 {
+	@font-face {
+		font-family: "IBM Plex Sans Arabic";
+		font-weight: $weight;
+		font-display: swap;
+		src: url("/assets/erpnext/fonts/ibm-plex-sans-arabic/#{$weight}.woff2") format("woff2");
+		unicode-range: U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFC;
+	}
+}
+
+html:root {
+	--font-stack: "IBM Plex Sans Arabic", "Outfit", Tahoma, sans-serif;
+}
+
+:lang(ar):is(h1, h2, h3, h4, h5, h6, button, label, input, textarea, select) {
+	letter-spacing: normal;
+}
+
+:lang(ar):is(input[type="email"], input[type="url"], input[type="tel"]) {
+	direction: initial;
+	text-align: start;
+	unicode-bidi: isolate;
+}
+
+// Preserve the semantic red and warning variants.
+html:root {
+	--edition-action: #00665e;
+	--edition-action-hover: #07544f;
+	--edition-action-active: #123f40;
+	--btn-primary: var(--edition-action);
+}
+
+html:root[data-theme="dark"] {
+	--edition-action: #83dfcf;
+	--edition-action-hover: #a6ebdf;
+	--edition-action-active: #bdf3ea;
+}
+
+.es-button[data-variant="solid"]:is([data-theme="gray"], :not([data-theme])) {
+	--bt-solid-bg: var(--edition-action);
+	--bt-solid-bg-hover: var(--edition-action-hover);
+	--bt-solid-bg-active: var(--edition-action-active);
+}
+
+.erpnext-setup-summary {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+	text-align: start;
+	direction: inherit;
+
+	dt, dd {
+		padding: 8px 0;
+		margin: 0;
+		border-bottom: 1px solid var(--border-color);
+		overflow-wrap: anywhere;
+	}
+	dd {
+		padding-inline-start: 10px;
+	}
+}

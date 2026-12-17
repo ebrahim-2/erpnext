@@ -1,0 +1,28 @@
+{
+	"id": "/desk/erpnext",
+	"name": "ERPNext",
+	"short_name": "ERPNext",
+	"start_url": "/desk/home",
+	"scope": "/desk/",
+	"display": "standalone",
+	"background_color": "#ffffff",
+	"theme_color": "#00665e",
+	"icons": [
+		{
+			"src": "images/erpnext-logo-192.png",
+			"sizes": "192x192",
+			"type": "image/png"
+		},
+		{
+			"src": "images/erpnext-logo.png",
+			"sizes": "512x512",
+			"type": "image/png"
+		}
+	],
+	"shortcuts": [
+		{
+			"name": "مكتب الأعمال العربي",
+			"url": "/desk/arabic-desk"
+		}
+	]
+}

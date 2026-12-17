@@ -114,7 +114,7 @@ body[data-route="pos"] {
 	}
 
 	.discount-field-col {
-		padding-left: 24px;
+		padding-inline-start: 24px;
 	}
 
 	.discount-amount-area {
@@ -174,7 +174,7 @@ body[data-route="pos"] {
 		font-weight: 200;
 		background-color: #fdfdfd;
 		border-color: #e8e8e8;
-		margin-left: -4px;
+		margin-inline-start: -4px;
 	}
 
 	.pos-pay {
@@ -182,7 +182,7 @@ body[data-route="pos"] {
 		width: 69px;
 		font-size: 17px;
 		font-weight: 200;
-		margin-left: -4px;
+		margin-inline-start: -4px;
 	}
 
 	.numeric-keypad {
@@ -192,7 +192,7 @@ body[data-route="pos"] {
 		font-weight: 200;
 		border-radius: 0;
 		background-color: #fff;
-		margin-left: -4px;
+		margin-inline-start: -4px;
 
 		@media (max-width: var(--xl-width)) {
 			height: 45px;
@@ -207,15 +207,15 @@ body[data-route="pos"] {
 	}
 
 	.numeric_keypad {
-		margin-left: -15px;
+		margin-inline-start: -15px;
 
 		& > .row > button {
 			border: none;
-			border-right: 1px solid var(--border-color);
+			border-inline-end: 1px solid var(--border-color);
 			border-bottom: 1px solid var(--border-color);
 
 			&:first-child {
-				border-left: 1px solid var(--border-color);
+				border-inline-start: 1px solid var(--border-color);
 			}
 		}
 
@@ -230,11 +230,11 @@ body[data-route="pos"] {
 	}
 
 	.multimode-payments {
-		padding-left: 30px;
+		padding-inline-start: 30px;
 	}
 
 	.payment-toolbar {
-		padding-right: 30px;
+		padding-inline-end: 30px;
 	}
 
 	.list-row-head.pos-invoice-list {
@@ -262,10 +262,10 @@ body[data-route="pos"] {
 			height: 50px;
 		}
 		.multimode-payments {
-			padding-left: 15px;
+			padding-inline-start: 15px;
 		}
 		.payment-toolbar {
-			padding-right: 15px;
+			padding-inline-end: 15px;
 		}
 	}
 
@@ -312,7 +312,7 @@ body[data-route="pos"] {
 
 		.list-row-checkbox,
 		.list-select-all {
-			margin-right: 7px;
+			margin-inline-end: 7px;
 		}
 	}
 
