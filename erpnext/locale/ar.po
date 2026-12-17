@@ -8902,7 +8902,7 @@ msgstr "مستعرض قوائم المواد"
 #: erpnext/manufacturing/sidebar/manufacturing/manufacturing.json:340
 #: erpnext/workspace_sidebar/manufacturing.json:239
 msgid "BOM Comparison Tool"
-msgstr "أداة مقارنة BOM"
+msgstr "مقارنة قوائم المواد"
 
 #: erpnext/stock/report/item_where_used/item_where_used.py:183
 msgid "BOM Component"
@@ -27649,7 +27649,7 @@ msgstr "رصيد دفتر الأستاذ العام بعملة الحساب"
 #: erpnext/accounts/report/general_ledger/general_ledger.py:729
 #: erpnext/stock/doctype/repost_item_valuation/repost_item_valuation.py:147
 msgid "GL Entry"
-msgstr "GL الدخول"
+msgstr "قيد الأستاذ العام"
 
 #. Label of the gle_processing_status (Select) field in DocType 'Period Closing
 #. Voucher'
@@ -60632,7 +60632,7 @@ msgstr "سيتم تطبيق اتفاقية مستوى الخدمة على كل {
 #: erpnext/selling/doctype/sms_center/sms_center.json:117
 #: erpnext/workspace_sidebar/crm.json:327
 msgid "SMS Center"
-msgstr "مركز رسائل SMS"
+msgstr "مركز الرسائل النصية"
 
 #: erpnext/patches/v16_0/add_transaction_roles_to_sms_settings.py:23
 msgid "SMS Settings.allowed_roles not found. Update the Frappe Framework app to a version that includes this field, then re-run bench migrate."
@@ -80257,7 +80257,7 @@ msgstr "موقع YouTube"
 #. Name of a report
 #: erpnext/utilities/report/youtube_interactions/youtube_interactions.json:18
 msgid "YouTube Interactions"
-msgstr "تفاعلات YouTube"
+msgstr "تفاعلات يوتيوب"
 
 #: erpnext/www/book_appointment/index.html:49
 msgid "Your Name (required)"
@@ -83902,3 +83902,107 @@ msgstr "الضرائب والرسوم"
 
 msgid "Yemen"
 msgstr "اليمن"
+
+msgctxt "List"
+msgid "Sales Invoice"
+msgstr "فواتير المبيعات"
+
+msgctxt "List"
+msgid "Purchase Invoice"
+msgstr "فواتير الشراء"
+
+msgctxt "List"
+msgid "Company"
+msgstr "الشركات"
+
+msgctxt "List"
+msgid "Sales Order"
+msgstr "أوامر البيع"
+
+msgctxt "List"
+msgid "Purchase Order"
+msgstr "أوامر الشراء"
+
+msgctxt "List"
+msgid "Customer"
+msgstr "العملاء"
+
+msgctxt "List"
+msgid "Supplier"
+msgstr "الموردين"
+
+msgctxt "List"
+msgid "Item"
+msgstr "الأصناف"
+
+msgctxt "List"
+msgid "Payment Entry"
+msgstr "سندات الدفع والقبض"
+
+msgctxt "List"
+msgid "Journal Entry"
+msgstr "قيود اليومية"
+
+msgctxt "List"
+msgid "Quotation"
+msgstr "عروض الأسعار"
+
+msgctxt "List"
+msgid "Delivery Note"
+msgstr "أذون التسليم"
+
+msgctxt "List"
+msgid "Purchase Receipt"
+msgstr "إيصالات الشراء"
+
+msgctxt "List"
+msgid "Stock Entry"
+msgstr "حركات المخزون"
+
+msgctxt "List"
+msgid "POS Invoice"
+msgstr "فواتير نقاط البيع"
+
+msgctxt "List"
+msgid "Project"
+msgstr "المشاريع"
+
+msgctxt "Tree"
+msgid "Account"
+msgstr "الحسابات"
+
+msgctxt "Tree"
+msgid "Warehouse"
+msgstr "المستودعات"
+
+msgctxt "Tree"
+msgid "Cost Center"
+msgstr "مراكز التكلفة"
+
+msgctxt "Tree"
+msgid "Item Group"
+msgstr "مجموعات الأصناف"
+
+msgctxt "Tree"
+msgid "Customer Group"
+msgstr "مجموعات العملاء"
+
+msgctxt "Tree"
+msgid "Supplier Group"
+msgstr "مجموعات الموردين"
+
+msgctxt "Tree"
+msgid "Territory"
+msgstr "المناطق"
+
+msgid "Plant Builder"
+msgstr "تصميم المصنع"
+
+msgid "Customer Group Tree"
+msgstr "شجرة مجموعات العملاء"
+
+msgid "Territory Tree"
+msgstr "شجرة المناطق"
+
+msgid "Sales Person Tree"
+msgstr "شجرة مندوبي المبيعات"
