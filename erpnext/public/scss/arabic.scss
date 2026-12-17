@@ -82,3 +82,75 @@ html:root[data-theme="dark"] {
 		padding-inline-start: 10px;
 	}
 }
+
+// Give Arabic letters room above and below the baseline without expanding grid rows.
+html:lang(ar) {
+	--edition-field-height: 36px;
+	--edition-button-height: 34px;
+	--edition-field-inset: 12px;
+
+	:is(.form-section, .modal-body, .setup-wizard) .frappe-control:not(.grid-row *, [data-fieldtype="Table"], [data-fieldtype="Table MultiSelect"]) {
+		--input-height: var(--edition-field-height);
+		--input-padding: 6px var(--edition-field-inset);
+
+		:is(input.form-control, select.form-control, textarea.form-control, .control-value):not(.grid-row *) {
+			border-radius: 8px;
+			line-height: 1.5;
+			min-height: var(--edition-field-height);
+		}
+
+		.control-value:not(.grid-row *) {
+			padding: calc((var(--edition-field-height) - 1.5em) / 2) var(--edition-field-inset);
+		}
+
+		:is(select.form-control, .link-field input.form-control):not(.grid-row *) {
+			padding-inline-end: 32px;
+		}
+	}
+
+	:is(.page-actions, .modal-footer, .onboarding-widget-box, .grid-buttons, .setup-wizard, .form-section) {
+		:is(.es-button:has(.es-button__label:not(:empty)), .btn.btn-sm:not(.icon-btn, .btn-icon)):not(.grid-row *, .btn-reset) {
+			min-height: var(--edition-button-height);
+			padding-inline: 12px;
+			line-height: 1.45;
+			gap: 6px;
+		}
+	}
+
+	.page-actions :is(.es-button.primary-action-menu, .es-button.menu-more-button) {
+		min-height: var(--edition-button-height);
+		min-width: var(--edition-button-height);
+	}
+
+	.page-form .standard-filter-section {
+		--input-height: 34px;
+		--input-padding: 5px 10px;
+	}
+
+	// The filter input sets the row height, including the taller mobile ID field.
+	.input-group > .input-group-btn > .match-type-dropdown-btn {
+		height: 100%;
+	}
+
+	.page-form .filter-section .es-button {
+		min-height: var(--edition-button-height);
+		min-width: var(--edition-button-height);
+	}
+
+	.onboarding-step-content > .flex {
+		flex-wrap: wrap;
+		row-gap: 8px;
+	}
+
+	:is(.form-control, .es-button, .btn):focus-visible {
+		outline: 2px solid var(--edition-action);
+		outline-offset: 2px;
+	}
+}
+
+// The chart text measurer sits far to the left of the viewport. In RTL that
+// increases the scrollable width. Keep it hidden and measurable at the origin.
+html[dir="rtl"] body > div[style*="left: -9999px"][style*="visibility: hidden"][style*="white-space: pre"] {
+	inset-inline-end: auto !important;
+	inset-inline-start: 0;
+}

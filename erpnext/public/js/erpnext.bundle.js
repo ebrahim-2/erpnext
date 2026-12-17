@@ -1,4 +1,5 @@
 import "./desk_manifest";
+import "./assisted_setup";
 import "./utils";
 import "./stock_reservation";
 import "./queries";
