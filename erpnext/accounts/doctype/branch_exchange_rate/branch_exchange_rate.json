@@ -1,0 +1,124 @@
+{
+ "doctype": "DocType",
+ "creation": "2026-12-17 17:30:00.000000",
+ "modified": "2026-12-17 17:30:00.000000",
+ "name": "Branch Exchange Rate",
+ "module": "Accounts",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "track_changes": 1,
+ "is_submittable": 1,
+ "field_order": [
+  "company",
+  "cost_center",
+  "date",
+  "from_currency",
+  "to_currency",
+  "buying_rate",
+  "selling_rate",
+  "source_note",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "label": "الشركة",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "options": "Company"
+  },
+  {
+   "fieldname": "cost_center",
+   "label": "مركز تكلفة الفرع",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "options": "Cost Center"
+  },
+  {
+   "fieldname": "date",
+   "label": "تاريخ السعر",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "default": "Today",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "from_currency",
+   "label": "من عملة",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "to_currency",
+   "label": "إلى عملة",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "buying_rate",
+   "label": "سعر الشراء",
+   "fieldtype": "Float",
+   "reqd": 1,
+   "precision": "9",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "selling_rate",
+   "label": "سعر البيع",
+   "fieldtype": "Float",
+   "reqd": 1,
+   "precision": "9",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source_note",
+   "label": "مصدر السعر",
+   "fieldtype": "Small Text",
+   "description": "قيمة وحدة من العملة الأولى بالعملة الثانية. يسري السعر بعد الاعتماد في حاسبة الفرع وتسويات الفواتير فقط."
+  },
+  {
+   "fieldname": "amended_from",
+   "label": "Amended From",
+   "fieldtype": "Link",
+   "options": "Branch Exchange Rate",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Auditor",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

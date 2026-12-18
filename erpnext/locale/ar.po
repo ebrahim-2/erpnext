@@ -73874,7 +73874,7 @@ msgstr "إجمالي مبلغ التكلفة (عبر الجداول الزمني
 #: banking/src/components/features/BankReconciliation/BankEntryModalContent.tsx:764
 #: erpnext/accounts/doctype/journal_entry/journal_entry.json:233
 msgid "Total Credit"
-msgstr "إجمالي الائتمان"
+msgstr "إجمالي الدائن"
 
 #. Label of the total_credit_transactions (Int) field in DocType 'Bank
 #. Statement Import Log'
@@ -73897,7 +73897,7 @@ msgstr "إجمالي الدائن"
 #: banking/src/components/features/BankReconciliation/BankEntryModalContent.tsx:760
 #: erpnext/accounts/doctype/journal_entry/journal_entry.json:222
 msgid "Total Debit"
-msgstr "مجموع الخصم"
+msgstr "إجمالي المدين"
 
 #. Label of the total_debit_transactions (Int) field in DocType 'Bank Statement
 #. Import Log'
@@ -74458,7 +74458,7 @@ msgstr "إجمالي المشاهدات"
 #: erpnext/setup/workspace/erpnext_settings/erpnext_settings.json:35
 #: erpnext/stock/workspace/stock/stock.json:789
 msgid "Total Warehouses"
-msgstr "توتال ويرهاوسز"
+msgstr "إجمالي المستودعات"
 
 #. Label of the total_weight (Float) field in DocType 'POS Invoice Item'
 #. Label of the total_weight (Float) field in DocType 'Purchase Invoice Item'
@@ -84006,3 +84006,57 @@ msgstr "شجرة المناطق"
 
 msgid "Sales Person Tree"
 msgstr "شجرة مندوبي المبيعات"
+
+msgid "Offline Sales"
+msgstr "المبيعات دون اتصال"
+
+msgid "Stock unit changed. Review this draft."
+msgstr "تغيرت وحدة الصنف. راجع المسودة."
+
+msgid "Conflicting request"
+msgstr "استُخدم رقم الطلب مسبقًا لبيانات مختلفة."
+
+msgid "Check the posting date and currency"
+msgstr "تحقّق من تاريخ الترحيل والعملة."
+
+msgid "Check the customer and currency"
+msgstr "تحقّق من العميل والعملة."
+
+msgid "Invalid items"
+msgstr "تحقّق من الأصناف."
+
+msgid "Invalid quantity"
+msgstr "أدخل كمية صحيحة."
+
+msgid "Invalid amount"
+msgstr "تحقّق من المبلغ."
+
+msgid "Review the invoice balance, date and cash account"
+msgstr "راجع رصيد الفاتورة والتاريخ والصندوق."
+
+msgid "Review the payment terms in ERPNext"
+msgstr "راجع شروط الدفع في النظام."
+
+msgid "My Money"
+msgstr "أموالي"
+
+msgid "Remittance Record"
+msgstr "سجل حوالة"
+
+msgid "Offline Sales Receipt"
+msgstr "إشعار مزامنة المسودة"
+
+msgid "Offline Accounting"
+msgstr "المحاسبة دون اتصال"
+
+msgid "Invalid request ID"
+msgstr "رقم الطلب غير صالح."
+
+msgid "Cashbox Close"
+msgstr "إقفال الصندوق"
+
+msgid "Party Currency Link"
+msgstr "ربط حسابات الطرف"
+
+msgid "Branch Exchange Rate"
+msgstr "سعر صرف الفرع"

@@ -1,0 +1,46 @@
+{
+ "actions": [],
+ "autoname": "format:CLS-{YYYY}-{#####}",
+ "creation": "2026-12-17 17:50:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company", "account", "posting_date", "shift_name", "currency",
+  "count_section", "count_input", "counted_amount", "expected_amount", "difference", "notes",
+  "counted_by", "approved_by", "approved_at", "close_key", "amended_from"
+ ],
+ "fields": [
+  {"fieldname":"company","label":"الشركة","fieldtype":"Link","options":"Company","reqd":1,"in_standard_filter":1},
+  {"fieldname":"account","label":"الصندوق أو الحساب","fieldtype":"Link","options":"Account","reqd":1,"in_list_view":1,"in_standard_filter":1},
+  {"fieldname":"posting_date","label":"تاريخ الجرد","fieldtype":"Date","default":"Today","reqd":1,"in_list_view":1,"in_standard_filter":1},
+  {"fieldname":"shift_name","label":"اسم الوردية","fieldtype":"Data","default":"نهاية اليوم","reqd":1,"in_list_view":1},
+  {"fieldname":"currency","label":"عملة الحساب","fieldtype":"Link","options":"Currency","fetch_from":"account.account_currency","read_only":1},
+  {"fieldname":"count_section","label":"مطابقة الرصيد","fieldtype":"Section Break"},
+  {"fieldname":"count_input","label":"المبلغ الفعلي بعملة الحساب","fieldtype":"Data","reqd":1,"print_hide":1,"description":"اكتب إجمالي النقد الموجود أو الرصيد في كشف الحساب دون فواصل الآلاف. أدخل صفرًا إذا لم يوجد رصيد."},
+  {"fieldname":"counted_amount","label":"الرصيد الفعلي","fieldtype":"Currency","options":"currency","read_only":1},
+  {"fieldname":"expected_amount","label":"رصيد الدفتر عند الجرد","fieldtype":"Currency","options":"currency","read_only":1},
+  {"fieldname":"difference","label":"الفرق","fieldtype":"Currency","options":"currency","read_only":1,"in_list_view":1,"description":"الفرق الموجب زيادة والسالب عجز. لا ينشئ الإقفال أي قيد مالي."},
+  {"fieldname":"notes","label":"ملاحظات الجرد وسبب الفرق إن وجد","fieldtype":"Small Text"},
+  {"fieldname":"counted_by","label":"سجّل الجرد","fieldtype":"Link","options":"User","read_only":1,"no_copy":1},
+  {"fieldname":"approved_by","label":"اعتمد الإقفال","fieldtype":"Link","options":"User","read_only":1,"no_copy":1},
+  {"fieldname":"approved_at","label":"وقت الاعتماد","fieldtype":"Datetime","read_only":1,"no_copy":1},
+  {"fieldname":"close_key","label":"معرّف الإقفال","fieldtype":"Data","hidden":1,"read_only":1,"no_copy":1,"print_hide":1,"unique":1},
+  {"fieldname":"amended_from","label":"تعديل على","fieldtype":"Link","options":"Cashbox Close","read_only":1,"no_copy":1,"print_hide":1}
+ ],
+ "is_submittable":1,
+ "links": [],
+ "modified": "2026-12-17 17:50:00.000000",
+ "modified_by": "Administrator",
+ "module": "Accounts",
+ "name": "Cashbox Close",
+ "owner": "Administrator",
+ "permissions": [
+  {"role":"Accounts User","create":1,"read":1,"write":1,"report":1,"print":1},
+  {"role":"Accounts Manager","create":1,"read":1,"write":1,"submit":1,"cancel":1,"amend":1,"report":1,"print":1},
+  {"role":"Auditor","read":1,"report":1,"print":1}
+ ],
+ "sort_field":"modified",
+ "sort_order":"DESC",
+ "states":[],
+ "track_changes":1
+}

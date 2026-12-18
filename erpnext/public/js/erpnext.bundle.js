@@ -5,6 +5,7 @@ import "./stock_reservation";
 import "./queries";
 import "./sms_manager";
 import "./utils/party";
+import "./utils/arabic_share";
 import "./utils/draft_link_guard";
 import "./utils/record_payment_dialog";
 import "./controllers/stock_controller";

@@ -50,6 +50,15 @@ frappe.listview_settings["Purchase Invoice"] = {
 	},
 
 	onload: function (listview) {
+		if (
+			frappe.boot.lang === "ar" &&
+			frappe.model.can_read("GL Entry") &&
+			frappe.model.can_read("Account")
+		) {
+			listview.page.add_menu_item(__("Offline Accounting"), () =>
+				window.location.assign("/assets/erpnext/local/index.html")
+			);
+		}
 		if (frappe.model.can_create("Purchase Receipt")) {
 			listview.page.add_action_item(__("Purchase Receipt"), () => {
 				erpnext.bulk_transaction_processing.create(listview, "Purchase Invoice", "Purchase Receipt");

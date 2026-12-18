@@ -1,0 +1,238 @@
+# License: GNU General Public License v3. See license.txt
+
+import hashlib
+import json
+from math import isfinite
+from unicodedata import normalize
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import flt, get_datetime, getdate
+
+from erpnext.accounts.party import get_party_account
+
+RECORD = "Remittance Record"
+PAYMENT = "Payment Entry"
+JOURNAL = "Journal Entry"
+CLOSED = {"ملغاة", "مرتجعة"}
+DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def _read(doctype, name):
+	doc = frappe.get_doc(doctype, name)
+	doc.check_permission("read")
+	return doc
+
+
+def _normalized(value):
+	return " ".join(normalize("NFKC", value).translate(DIGITS).casefold().split())
+
+
+def _account(company, name, currency):
+	doc = _read("Account", name)
+	if doc.disabled or doc.is_group or doc.company != company or doc.account_currency != currency:
+		frappe.throw(_("تحقّق من الشركة وعملة الحساب وصلاحيته."))
+	return doc
+
+
+class RemittanceRecord(Document):
+	def validate(self):
+		_read("Company", self.company)
+		self.network = (self.network or "").strip()
+		self.reference_no = (self.reference_no or "").strip()
+		if not self.network or not self.reference_no:
+			frappe.throw(_("أدخل اسم الشبكة ورقم الحوالة."))
+		key = json.dumps([self.company, _normalized(self.network), _normalized(self.reference_no)])
+		self.reference_key = hashlib.sha256(key.encode()).hexdigest()
+		self.check_unique("reference_key")
+		self.validate_status()
+		for field in ("sent_amount", "received_amount", "fee"):
+			amount = flt(self.get(field), self.precision(field))
+			if not isfinite(amount) or amount < 0:
+				frappe.throw(_("تحقّق من المبالغ والعمولة."))
+			self.set(field, amount)
+		if not self.sent_amount:
+			frappe.throw(_("أدخل مبلغ الإرسال."))
+		if self.status == "تم الاستلام" and not self.received_amount:
+			frappe.throw(_("أدخل المبلغ المستلم."))
+		if self.received_amount and not self.received_currency:
+			frappe.throw(_("اختر عملة الاستلام."))
+		if self.fee and not self.fee_currency:
+			frappe.throw(_("اختر عملة العمولة."))
+		if self.proof:
+			if not self.proof.startswith("/private/files/") or not frappe.db.exists(
+				"File", {"file_url": self.proof, "is_private": 1}
+			):
+				frappe.throw(_("استخدم مرفقًا خاصًا لإشعار الحوالة."))
+			frappe.get_doc({"doctype": "File", "file_url": self.proof}).validate_private_file_access()
+		if self.customer and self.direction != "واردة" or self.supplier and self.direction != "صادرة":
+			frappe.throw(_("اختر العميل للحوالة الواردة أو المورّد للحوالة الصادرة."))
+		if self.customer or self.supplier:
+			_read("Customer" if self.customer else "Supplier", self.customer or self.supplier)
+		for field, doctype in (("payment_entry", PAYMENT), ("fee_entry", JOURNAL)):
+			self.set(field, self.get(field) or None)
+			before = self.get_doc_before_save()
+			if before and before.get(field) and before.get(field) != self.get(field):
+				if _read(doctype, before.get(field)).docstatus == 1:
+					frappe.throw(_("لا يمكن فك ارتباط سند أو قيد معتمد. راجع المحاسب أولًا."))
+			if self.get(field):
+				self.check_unique(field)
+				self.match(doctype, _read(doctype, self.get(field)))
+
+	def check_unique(self, field):
+		existing = frappe.db.get_value(self.doctype, {field: self.get(field)}, "name")
+		if existing and existing != self.name:
+			if field == "reference_key":
+				frappe.throw(_("سُجل هذا الرقم مسبقًا لدى الشبكة نفسها لهذه الشركة."))
+			frappe.throw(_("المستند مرتبط بحوالة أخرى."))
+
+	def validate_status(self):
+		before = self.get_doc_before_save()
+		if before and before.status in CLOSED and self.status != before.status:
+			frappe.throw(_("لا يمكن إعادة فتح حوالة ملغاة أو مرتجعة."))
+		if before and before.status == "تم الاستلام" and self.status not in ("تم الاستلام", "مرتجعة"):
+			frappe.throw(_("بعد الاستلام يمكن تسجيل الإرجاع فقط."))
+		if (
+			self.status in CLOSED
+			and (not before or self.status != before.status)
+			and not (self.close_reason or "").strip()
+		):
+			frappe.throw(_("اكتب سبب الإرجاع أو الإلغاء."))
+		if self.status in CLOSED or self.status == "تم الاستلام":
+			self.follow_up_date = None
+		if self.follow_up_date and getdate(self.follow_up_date) < getdate(self.posting_date):
+			frappe.throw(_("حدّد موعد متابعة من تاريخ الحوالة أو بعده."))
+		if self.received_on and (
+			self.status not in ("تم الاستلام", "مرتجعة")
+			or not getdate(self.posting_date) <= getdate(self.received_on) <= getdate()
+		):
+			frappe.throw(_("تحقّق من حالة الحوالة وتاريخ الاستلام."))
+
+	def match(self, doctype, voucher):
+		if voucher.company != self.company or voucher.docstatus == 2:
+			frappe.throw(_("اختر مستندًا غير ملغى للشركة نفسها."))
+		if doctype == PAYMENT:
+			self.validate_payment(voucher)
+		else:
+			self.validate_fee(voucher)
+
+	def validate_payment(self, payment):
+		if self.status in CLOSED:
+			frappe.throw(_("لا يمكن ربط حوالة ملغاة أو مرتجعة بسند."))
+		incoming = self.direction == "واردة"
+		if incoming and self.status != "تم الاستلام":
+			frappe.throw(_("أكّد استلام الحوالة الواردة قبل ربطها بسند قبض."))
+		if payment.payment_type != ("Receive" if incoming else "Pay"):
+			frappe.throw(_("اختر سند قبض للحوالة الواردة أو سند دفع للحوالة الصادرة."))
+		party = self.customer if incoming else self.supplier
+		if party and (
+			payment.party != party or payment.party_type != ("Customer" if incoming else "Supplier")
+		):
+			frappe.throw(_("الطرف في السند مختلف عن الطرف في الحوالة."))
+		amount = "received_amount" if incoming else "sent_amount"
+		currency = self.received_currency if incoming else self.sent_currency
+		side = "paid_to" if incoming else "paid_from"
+		paid = payment.received_amount if incoming else payment.paid_amount
+		if currency != payment.get(side + "_account_currency") or flt(
+			paid, self.precision(amount)
+		) != self.get(amount):
+			frappe.throw(_("لا يتطابق مبلغ السند أو عملته مع الحوالة."))
+
+	def validate_fee(self, journal):
+		if not self.fee or len(journal.accounts) != 2 or journal.voucher_type != JOURNAL:
+			frappe.throw(_("اختر قيد عمولة مستقلًا من حسابين."))
+		rows = sorted(journal.accounts, key=lambda row: row.debit_in_account_currency, reverse=True)
+		for row, side in zip(rows, ["debit", "credit"], strict=True):
+			account = _account(self.company, row.account, self.fee_currency)
+			if (
+				flt(row.get(side + "_in_account_currency"), self.precision("fee")) != self.fee
+				or (side == "debit" and account.root_type != "Expense")
+				or (side == "credit" and account.account_type not in ("Bank", "Cash"))
+			):
+				frappe.throw(_("راجع حساب مصروف العمولة ومبلغها وعملتها وحساب الدفع."))
+
+
+@frappe.whitelist(methods=["POST"])
+def create_draft(name: str, modified: str, account: str, kind: str, expense: str = ""):
+	"""Serialize repeated taps, saving only a draft and its link in this request."""
+	doc = frappe.get_doc(RECORD, name, for_update=True)
+	doc.check_permission("read")
+	doc.check_permission("write")
+	if kind not in ("fee", "payment"):
+		frappe.throw(_("اختر سند الحوالة أو قيد العمولة."))
+	fee = kind == "fee"
+	doctype = JOURNAL if fee else PAYMENT
+	field = "fee_entry" if fee else "payment_entry"
+	if doc.get(field):
+		voucher = _read(doctype, doc.get(field))
+		doc.match(doctype, voucher)
+		return voucher.name
+	if get_datetime(doc.modified) != get_datetime(modified) or doc.status in CLOSED:
+		frappe.throw(_("حدّث الحوالة وراجع حالتها أولًا."))
+	frappe.has_permission(doctype, "create", throw=True)
+	incoming = doc.direction == "واردة"
+	currency = doc.fee_currency if fee else doc.received_currency if incoming else doc.sent_currency
+	amount = doc.fee if fee else doc.received_amount if incoming else doc.sent_amount
+	company = _read("Company", doc.company)
+	if not amount or company.default_currency != currency:
+		frappe.throw(
+			_("تحتاج المسودة إلى مبلغ بعملة الشركة. للعملات الأخرى أنشئ المستند في النظام واربطه هنا.")
+		)
+	if _account(doc.company, account, currency).account_type not in ("Cash", "Bank"):
+		frappe.throw(_("اختر صندوقًا أو حسابًا بنكيًا."))
+	date = doc.received_on if incoming and not fee and doc.received_on else doc.posting_date
+	voucher = frappe.new_doc(doctype)
+	voucher.company = doc.company
+	voucher.posting_date = date
+	if fee:
+		if not expense or _account(doc.company, expense, currency).root_type != "Expense":
+			frappe.throw(_("اختر حساب مصروف العمولة."))
+		_read("Cost Center", company.cost_center)
+		voucher.voucher_type = JOURNAL
+		voucher.user_remark = _("عمولة حوالة") + " " + doc.name
+		voucher.cheque_no = doc.reference_no
+		voucher.cheque_date = date
+		voucher.append(
+			"accounts",
+			{
+				"account": expense,
+				"debit_in_account_currency": amount,
+				"cost_center": company.cost_center,
+				"exchange_rate": 1,
+			},
+		)
+		voucher.append(
+			"accounts", {"account": account, "credit_in_account_currency": amount, "exchange_rate": 1}
+		)
+	else:
+		party_type = "Customer" if incoming else "Supplier"
+		party = doc.customer if incoming else doc.supplier
+		if not party or (incoming and doc.status != "تم الاستلام"):
+			frappe.throw(_("اختر الطرف وأكّد استلام الحوالة الواردة أولًا."))
+		if _read(party_type, party).disabled:
+			frappe.throw(_("الطرف معطّل."))
+		control = get_party_account(party_type, party, doc.company)
+		_account(doc.company, control, currency)
+		voucher.update(
+			{
+				"payment_type": "Receive" if incoming else "Pay",
+				"party_type": party_type,
+				"party": party,
+				"paid_from": control if incoming else account,
+				"paid_to": account if incoming else control,
+				"paid_amount": amount,
+				"received_amount": amount,
+				"reference_no": doc.reference_no,
+				"reference_date": date,
+				"source_exchange_rate": 1,
+				"target_exchange_rate": 1,
+			}
+		)
+	voucher.insert()
+	voucher.check_permission("read")
+	if voucher.docstatus != 0:
+		frappe.throw(_("تعذّر إنشاء مسودة للمراجعة."))
+	doc.set(field, voucher.name)
+	doc.save()
+	return voucher.name

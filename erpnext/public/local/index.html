@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+	<meta name="theme-color" content="#075850">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+	<title>المحاسبة دون اتصال</title>
+	<link rel="manifest" href="manifest.webmanifest">
+	<link rel="icon" href="../images/erpnext-logo-192.png">
+	<link rel="apple-touch-icon" href="../images/erpnext-logo-192.png">
+	<link rel="stylesheet" href="sales.css">
+	<script type="module" src="sales.js"></script>
+</head>
+<body>
+<header><div class="row wrap">
+	<a href="/desk/home" title="العودة إلى النظام" aria-label="العودة إلى النظام"><svg><use href="marks.svg#icon-arrow-right"/></svg></a>
+	<strong>المحاسبة</strong><span id="connection">جارٍ التحقق…</span>
+	<button id="lock" hidden><svg><use href="marks.svg#icon-lock"/></svg>قفل</button>
+</div></header>
+<main class="wrap">
+	<div id="notice" role="alert" hidden></div>
+	<section id="gate">
+		<div class="seal"><svg><use href="marks.svg#icon-shopping-cart"/></svg></div>
+		<h1>المحاسبة دون اتصال</h1>
+		<p>احفظ مسودات أو رحّل قيودًا على الجهاز حسب صلاحياتك. يراجع النظام القيود ويعتمدها تلقائيًا عند الاتصال إذا استوفت الشروط.</p>
+		<form id="access">
+			<label id="profiles" hidden>ملف العمل<select id="profile"></select></label>
+			<div id="setup">
+				<label>الشركة<select id="company" required></select></label>
+				<p id="identity"></p>
+			</div>
+			<label>عبارة مرور الملف<input type="password" id="password" minlength="12" required autocomplete="off" placeholder="١٢ حرفًا على الأقل"></label>
+			<div id="confirmBox">
+				<label>تأكيد العبارة<input type="password" id="confirm" autocomplete="off"></label>
+				<p>استخدم جهازًا موثوقًا وعبارة خاصة بهذا الملف. احفظ نسخة احتياطية من المسودات قبل مسح بيانات المتصفح. لن تُفتح النسخة إذا نسيت العبارة.</p>
+			</div>
+			<button class="primary" id="enter" disabled>تجهيز الجهاز</button>
+		</form>
+		<a id="login" href="/login?redirect-to=%2Fassets%2Ferpnext%2Flocal%2Findex.html" hidden>تسجيل الدخول إلى النظام</a>
+	</section>
+	<div id="workspace" hidden>
+		<div class="row summary"><div><h1 id="title"></h1><small id="updated"></small></div>
+			<button id="sync"><svg><use href="marks.svg#icon-refresh-cw"/></svg>مزامنة</button>
+		</div>
+		<nav>
+			<button data-tab="posting" hidden>ترحيل</button>
+<button data-tab="ledger" hidden>الأستاذ</button>
+<button data-tab="debts">الديون</button>
+<button data-tab="sale" aria-pressed="true"><svg><use href="marks.svg#icon-plus"/></svg>مسودة بيع</button>
+			<button data-tab="collection" hidden>مسودة قبض</button>
+			<button data-tab="history"><svg><use href="marks.svg#icon-receipt"/></svg>السجل <span id="count"></span></button>
+			<button data-tab="catalog"><svg><use href="marks.svg#icon-book-open"/></svg>الدليل</button>
+		</nav>
+		<section id="posting" hidden>
+<h2>ترحيل محاسبي</h2>
+<small id="postingInfo"></small>
+<form id="postForm">
+<label>العملية<select id="kind" required></select></label>
+<label>تاريخ الترحيل<input type="date" id="postDate" required></label>
+<div id="postFields"></div>
+<p id="estimate" aria-live="polite"></p>
+<p id="inputError" role="alert"></p>
+<button class="primary" type="submit" id="preview">مراجعة القيد</button>
+</form>
+</section>
+<section id="ledger" hidden></section>
+<section id="debts" hidden></section>
+<dialog id="confirmPosting">
+<h2 id="previewTitle"></h2><p id="previewDetail"></p>
+<div id="breakdown"></div>
+<p>يتغير الرصيد المحلي الآن. عند الاتصال سيحاول النظام اعتماد العملية تلقائيًا. تابع السجل للتحقق من النتيجة.</p>
+<p role="alert" id="postError"></p>
+<button class="primary" id="confirmPost">تأكيد الترحيل</button>
+<button id="backToForm">رجوع</button>
+</dialog>
+<section id="sale">
+			<div class="row"><h2>مسودة فاتورة بيع</h2><small id="currency"></small></div>
+			<form id="invoice">
+				<label>العميل<input id="customer" list="customers" required autocomplete="off" placeholder="اسم العميل أو رقمه"></label>
+				<datalist id="customers"></datalist>
+				<datalist id="items"></datalist>
+				<div id="lines"></div>
+				<button type="button" id="add"><svg><use href="marks.svg#icon-plus"/></svg>إضافة صنف</button>
+				<p>السعر تقديري قبل الضرائب. الرصيد هو إجمالي المخزون في المستودعات التي يمكنك عرضها عند آخر تحديث، وقد يشمل كميات محجوزة. راجع المسودة قبل اعتمادها.</p>
+				<button class="primary" id="save"><svg><use href="marks.svg#icon-check"/></svg>حفظ على الجهاز</button>
+			</form>
+		</section>
+		<section id="collection" hidden>
+			<h2>مسودة سند قبض نقدي</h2>
+			<form id="receipt">
+				<label>الفاتورة<select id="against" required></select></label>
+				<small id="remaining" aria-live="polite"></small>
+				<label>الصندوق<select id="cash" required></select></label>
+				<label>المبلغ المستلم<input id="amount" required inputmode="decimal" autocomplete="off" maxlength="19"></label>
+				<p>سيتحقق النظام من الرصيد عند الاتصال. راجع مسودات القبض قبل الاعتماد لتفادي تسجيل المبلغ مرتين.</p>
+				<button class="primary" id="collect" disabled>حفظ طلب القبض على الجهاز</button>
+			</form>
+			<p id="coverage"></p>
+		</section>
+		<section id="history" hidden>
+			<h2>على هذا الجهاز</h2><div id="outbox"></div>
+			<details id="backups">
+				<summary>نسخ العمليات المعلّقة واستعادتها</summary>
+				<p>تضم النسخة المشفّرة المسودات والقيود التي لم تُزامن فقط. احتفظ بها خارج الجهاز واحفظ عبارة مرور الملف في مكان آمن.</p>
+				<button id="exportPending" type="button">تنزيل نسخة احتياطية</button>
+				<form id="importPending">
+					<p>للاستعادة على جهاز جديد، جهّز ملف عمل على الموقع نفسه للحساب والشركة نفسيهما، ثم افتح النسخة هنا.</p>
+					<label>ملف النسخة الاحتياطية<input id="backupFile" type="file" accept=".erpbackup" required></label>
+					<label>عبارة مرور الملف الأصلي<input id="backupKey" type="password" autocomplete="off" required minlength="12"></label>
+					<button type="submit">استعادة العمليات للمراجعة</button>
+				</form>
+				<p id="backupMessage" role="status"></p>
+			</details>
+			<h2>آخر الفواتير في النظام</h2><div id="recent"></div>
+		</section>
+		<section id="catalog" hidden>
+			<label>بحث في الدليل<input id="find" type="search" placeholder="اسم العميل أو الصنف أو رمزه"></label>
+			<div id="results"></div>
+		</section>
+		<p id="limit" hidden>يشمل الدليل آخر ١٠٠٠ عميل و٢٠٠٠ صنف حسب آخر تعديل.</p>
+		<p id="account"></p>
+	</div>
+	<footer id="ready" role="status">جارٍ تجهيز ملفات التطبيق…</footer>
+</main>
+<template id="line">
+	<div class="line">
+		<label>الصنف<input list="items" required autocomplete="off" placeholder="الاسم أو الرمز"><small></small></label>
+		<label>الكمية<input type="text" inputmode="decimal" value="1" required maxlength="16"></label>
+		<button type="button" title="حذف الصنف" aria-label="حذف الصنف"><svg><use href="marks.svg#icon-trash-2"/></svg></button>
+	</div>
+</template>
+</body>
+</html>

@@ -315,7 +315,12 @@ erpnext.PartyOverview = class PartyOverview {
 		const country = format.includes(",##,") ? "India" : null;
 		const n = flt(v);
 		const short = frappe.utils.shorten_number(Math.abs(n), country, 4, 1);
-		return (n < 0 ? "-" : "") + window.get_currency_symbol(this.currency) + (short || "0");
+		const symbol = window.get_currency_symbol(this.currency);
+		if (frappe.boot.lang === "ar" && symbol) {
+			const [value, unit] = String(short || "0").split(" ");
+			return window.format_arabic_currency((n < 0 ? "-" : "") + value, __(symbol), unit);
+		}
+		return (n < 0 ? "-" : "") + symbol + (short || "0");
 	}
 
 	period_text() {

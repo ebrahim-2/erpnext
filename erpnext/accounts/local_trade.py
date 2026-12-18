@@ -1,0 +1,312 @@
+# License: GNU General Public License v3. See license.txt
+"""Reconcile local credit invoices using the normal ERPNext invoice and ledger controllers."""
+
+import re
+from collections import defaultdict
+from decimal import Decimal
+
+import frappe
+from frappe import _
+from frappe.model.workflow import get_workflow_name
+from frappe.utils import getdate, today
+
+import erpnext
+from erpnext.accounts.default_accounts import STOCK_RECEIVED_BUT_NOT_BILLED, get_default_account
+from erpnext.accounts.party import get_party_account
+from erpnext.accounts.services.gl_validator import validate_accounting_period
+from erpnext.accounts.utils import is_immutable_ledger_enabled
+from erpnext.selling import local_sales
+
+INVOICES = {"sale": "Sales Invoice", "purchase": "Purchase Invoice"}
+
+
+def _authorize(actor, company, kind, date):
+	if actor != frappe.session.user or actor == "Guest":
+		raise frappe.PermissionError
+	if (
+		kind not in INVOICES
+		or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date)
+		or not getdate(date)
+		or getdate(date) > getdate(today())
+	):
+		frappe.throw(_("تحقّق من نوع الفاتورة وتاريخ الترحيل."))
+	frappe.has_permission(INVOICES[kind], "read", throw=True)
+	return local_sales._company(company)
+
+
+def _positive(value, quantity=False):
+	pattern = r"[0-9]{1,9}" if quantity else r"[0-9]{1,12}"
+	if (
+		not isinstance(value, str)
+		or not re.fullmatch(pattern + r"(?:\.[0-9]{1,6})?", value)
+		or Decimal(value) <= 0
+	):
+		frappe.throw(_("تحقّق من الكمية والسعر والإجمالي."))
+	return Decimal(value)
+
+
+def _validate_lines(lines, company, sale, total):
+	if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
+		frappe.throw(_("Invalid items"))
+	amount = Decimal(0)
+	for row in lines:
+		if (
+			not isinstance(row, dict)
+			or set(row) != {"code", "unit", "qty", "rate", "account"}
+			or not all(isinstance(value, str) and value for value in row.values())
+		):
+			frappe.throw(_("Invalid items"))
+		amount += _positive(row["qty"], quantity=True) * _positive(row["rate"])
+	if amount != total:
+		frappe.throw(_("إجمالي الفاتورة لا يطابق مجموع الأصناف."))
+
+	codes = {r["code"] for r in lines}
+	items = frappe.get_list(
+		"Item",
+		filters={
+			"name": ["in", list(codes)],
+			"disabled": 0,
+			"has_variants": 0,
+			"is_fixed_asset": 0,
+			"is_sales_item" if sale else "is_purchase_item": 1,
+		},
+		fields=["name", "stock_uom", "is_stock_item"],
+		limit=len(codes),
+	)
+	accounts = {r["account"] for r in lines}
+	available = frappe.get_list(
+		"Account",
+		filters={
+			"name": ["in", list(accounts)],
+			"company": company.name,
+			"disabled": 0,
+			"is_group": 0,
+			"account_currency": company.default_currency,
+		},
+		fields=["name", "root_type"],
+		limit=len(accounts),
+	)
+	units = {item.name: item.stock_uom for item in items}
+	if units.keys() != codes or {a.name for a in available} != accounts:
+		raise frappe.PermissionError
+	profit_accounts = {a.name for a in available if a.root_type == ("Income" if sale else "Expense")}
+	stock = set()
+	if not sale and erpnext.is_perpetual_inventory_enabled(company.name):
+		stock = {item.name for item in items if item.is_stock_item}
+		if stock:
+			stock_account = get_default_account(company.name, STOCK_RECEIVED_BUT_NOT_BILLED, required=True)
+	for row in lines:
+		if units[row["code"]] != row["unit"]:
+			frappe.throw(_("Stock unit changed. Review this draft."))
+		if row["account"] not in ({stock_account} if row["code"] in stock else profit_accounts):
+			frappe.throw(_("راجع حساب الصنف في الفاتورة."))
+
+
+def _validate_invoice(doc, company, sale, party, control, lines, total, currency, date):
+	account_field = "income_account" if sale else "expense_account"
+	if (
+		doc.company != company
+		or doc.get("customer" if sale else "supplier") != party
+		or doc.get("debit_to" if sale else "credit_to") != control
+		or getdate(doc.posting_date) != getdate(date)
+		or doc.currency != currency
+		or doc.party_account_currency != currency
+		or doc.conversion_rate != 1
+		or doc.update_stock
+		or doc.is_return
+		or doc.taxes
+		or doc.discount_amount
+		or doc.rounding_adjustment
+		or Decimal(str(doc.grand_total)) != total
+		or Decimal(str(doc.base_grand_total)) != total
+		or len(doc.items) != len(lines)
+	):
+		frappe.throw(_("تغيّرت بيانات الفاتورة أو إجماليها. راجع الفاتورة في النظام."))
+	for item, line in zip(doc.items, lines, strict=True):
+		if (
+			item.item_code != line["code"]
+			or item.get(account_field) != line["account"]
+			or item.uom != line["unit"]
+			or item.stock_uom != item.uom
+			or item.conversion_factor != 1
+			or item.discount_amount
+			or item.discount_percentage
+			or Decimal(str(item.qty)) != Decimal(line["qty"])
+			or Decimal(str(item.rate)) != Decimal(line["rate"])
+			or Decimal(str(item.net_amount)) != Decimal(line["qty"]) * Decimal(line["rate"])
+		):
+			frappe.throw(_("تغيّر سعر الصنف أو كميته أو حسابه. راجع الفاتورة في النظام."))
+
+
+def _verify_ledger(doc, sale, control, party, lines, total):
+	"""Compare both sides per account, allowing ERPNext to merge repeated lines."""
+	expected = defaultdict(Decimal)
+	expected[(control, party, sale)] = total
+	for line in lines:
+		expected[(line["account"], "", not sale)] += Decimal(line["qty"]) * Decimal(line["rate"])
+
+	# This exact voucher has passed read and submit permission checks. Inspect all its
+	# GL rows internally, including any hidden by the user's report filters.
+	rows = frappe.get_all(
+		"GL Entry",
+		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
+		fields=[
+			"account",
+			"party_type",
+			"party",
+			"debit",
+			"credit",
+			"debit_in_account_currency",
+			"credit_in_account_currency",
+			"account_currency",
+			"company",
+			"posting_date",
+		],
+	)
+	actual = defaultdict(Decimal)
+	for row in rows:
+		if (
+			row.company != doc.company
+			or row.account_currency != doc.currency
+			or row.debit_in_account_currency != row.debit
+			or row.credit_in_account_currency != row.credit
+			or (row.account == control and row.party_type != ("Customer" if sale else "Supplier"))
+			or getdate(row.posting_date) != getdate(doc.posting_date)
+			or bool(row.debit) == bool(row.credit)
+			or row.debit < 0
+			or row.credit < 0
+		):
+			frappe.throw(_("راجع عملة القيد وتاريخه ومبالغه."))
+		actual[(row.account, row.party or "", bool(row.debit))] += Decimal(str(row.debit or row.credit))
+	if doc.docstatus != 1 or actual != expected or Decimal(str(doc.outstanding_amount)) != total:
+		frappe.throw(_("القيود المحاسبية لا تطابق الفاتورة المحفوظة على الجهاز."))
+
+
+@frappe.whitelist(methods=["POST"])
+def post(
+	actor: str,
+	operation: str,
+	company: str,
+	date: str,
+	currency: str,
+	kind: str,
+	party: str,
+	lines: list,
+	control: str,
+	total: str,
+):
+	"""Submit and acknowledge atomically. A failed comparison aborts the entire request."""
+	org = _authorize(actor, company, kind, date)
+	doctype = INVOICES[kind]
+	payload = ["trade.post", company, date, currency, kind, party, lines, control, total]
+	key, digest, previous = local_sales._check_receipt(actor, operation, doctype, payload)
+	if previous:
+		return previous
+
+	for permission in ("create", "submit"):
+		frappe.has_permission(doctype, permission, throw=True)
+	sale = kind == "sale"
+	party_type = "Customer" if sale else "Supplier"
+	counterparty = frappe.get_doc(party_type, party)
+	counterparty.check_permission("read")
+	account = frappe.get_doc("Account", control)
+	account.check_permission("read")
+	if (
+		org.is_group
+		or org.default_currency != currency
+		or counterparty.disabled
+		or counterparty.default_currency not in (None, "", currency)
+		or account.company != company
+		or account.disabled
+		or account.is_group
+		or account.account_currency != currency
+		or account.account_type != ("Receivable" if sale else "Payable")
+		or control != get_party_account(party_type, party, company)
+	):
+		frappe.throw(_("تحقّق من الطرف وحسابه وعملة الشركة."))
+
+	value = _positive(total)
+	_validate_lines(lines, org, sale, value)
+	local_sales._reserve(key, digest)
+	doc = frappe.new_doc(doctype)
+	doc.update(
+		{
+			"company": company,
+			"currency": currency,
+			"conversion_rate": 1,
+			"posting_date": date,
+			"set_posting_time": 1,
+			"update_stock": 0,
+			"customer" if sale else "supplier": party,
+			"debit_to" if sale else "credit_to": control,
+			"party_account_currency": currency,
+			"items": [
+				{
+					"item_code": row["code"],
+					"qty": float(row["qty"]),
+					"rate": float(row["rate"]),
+					"stock_uom": row["unit"],
+					"uom": row["unit"],
+					"conversion_factor": 1,
+					"income_account" if sale else "expense_account": row["account"],
+				}
+				for row in lines
+			],
+		}
+	)
+	doc.set_missing_values()
+	doc.insert()
+	doc.check_permission("read")
+	doc.check_permission("submit")
+	if get_workflow_name(doctype, doc):
+		frappe.throw(_("تتطلب هذه الفاتورة موافقة داخل النظام."))
+	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date)
+	doc.submit()
+	doc.reload()
+	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date)
+	_verify_ledger(doc, sale, control, party, lines, value)
+	return local_sales.finish_posting(key, doctype, doc.name, operation, company)
+
+
+@frappe.whitelist(methods=["POST"])
+def reverse(actor: str, operation: str, company: str, date: str, original: str, kind: str):
+	"""Cancel only the caller's submitted, still-unpaid invoice through its controller."""
+	_authorize(actor, company, kind, date)
+	doctype = INVOICES[kind]
+	key, digest, previous = local_sales._check_receipt(
+		actor, operation, doctype, ["trade.reverse", company, date, original, kind]
+	)
+	if previous:
+		return previous
+	name = local_sales.original_posting(actor, original, doctype, company)
+	doc = frappe.get_doc(doctype, name, for_update=True)
+	doc.check_permission("read")
+	doc.check_permission("cancel")
+	if doc.owner != actor or doc.company != company:
+		raise frappe.PermissionError
+	if (
+		doc.docstatus != 1
+		or get_workflow_name(doctype, doc)
+		or doc.update_stock
+		or getdate(doc.posting_date) > getdate(date)
+		or doc.outstanding_amount != doc.grand_total
+	):
+		frappe.throw(_("راجع الفاتورة والمدفوعات المرتبطة بها قبل الإلغاء."))
+	if is_immutable_ledger_enabled():
+		validate_accounting_period(
+			[frappe._dict(company=company, voucher_type=doctype, posting_date=getdate())]
+		)
+	local_sales._reserve(key, digest)
+	doc.cancel()
+	# A mutable ledger marks both sides cancelled, an immutable one keeps both active.
+	active = frappe.get_all(
+		"GL Entry",
+		filters={"voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
+		fields=["account", "party", "debit", "credit"],
+	)
+	net = defaultdict(Decimal)
+	for row in active:
+		net[(row.account, row.party or "")] += Decimal(str(row.debit)) - Decimal(str(row.credit))
+	if doc.docstatus != 2 or any(net.values()):
+		frappe.throw(_("لم يكتمل عكس قيود الفاتورة."))
+	return local_sales.finish_posting(key, doctype, doc.name, operation, company, action="reverse")

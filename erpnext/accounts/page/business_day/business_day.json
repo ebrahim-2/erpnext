@@ -1,0 +1,22 @@
+{
+ "creation": "2026-12-17 16:40:00.000000",
+ "doctype": "Page",
+ "module": "Accounts",
+ "modified": "2026-12-17 16:40:00.000000",
+ "modified_by": "Administrator",
+ "name": "business-day",
+ "owner": "Administrator",
+ "page_name": "business-day",
+ "roles": [
+  {"role": "Sales User"},
+  {"role": "Sales Manager"},
+  {"role": "Purchase User"},
+  {"role": "Purchase Manager"},
+  {"role": "Accounts User"},
+  {"role": "Accounts Manager"},
+  {"role": "Auditor"},
+  {"role": "System Manager"}
+ ],
+ "standard": "Yes",
+ "title": "ملخص اليوم"
+}

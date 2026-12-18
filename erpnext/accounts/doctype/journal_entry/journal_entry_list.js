@@ -1,4 +1,15 @@
 frappe.listview_settings["Journal Entry"] = {
+	onload(listview) {
+		if (
+			frappe.boot.lang === "ar" &&
+			frappe.model.can_read("GL Entry") &&
+			frappe.model.can_read("Account")
+		) {
+			listview.page.add_menu_item(__("Offline Accounting"), () =>
+				window.location.assign("/assets/erpnext/local/index.html")
+			);
+		}
+	},
 	add_fields: ["voucher_type", "posting_date", "total_debit", "company", "remark", "reversal_of"],
 	get_indicator: function (doc) {
 		if (doc.docstatus === 1) {

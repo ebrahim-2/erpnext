@@ -1,0 +1,23 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-17 14:10:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["payload_hash", "invoice_id", "voucher_type", "action", "company"],
+ "fields": [
+  {"fieldname": "payload_hash", "fieldtype": "Data", "label": "Payload Hash", "reqd": 1},
+  {"fieldname": "invoice_id", "fieldtype": "Data", "label": "Invoice ID"},
+  {"fieldname": "voucher_type", "fieldtype": "Data", "label": "Voucher Type"},
+  {"fieldname": "action", "fieldtype": "Data", "label": "Action"},
+  {"fieldname": "company", "fieldtype": "Link", "options": "Company", "label": "Company"}
+ ],
+ "links": [],
+ "modified": "2026-12-17 17:20:00",
+ "modified_by": "Administrator",
+ "module": "Selling",
+ "name": "Offline Sales Receipt",
+ "owner": "Administrator",
+ "permissions": [],
+ "states": []
+}

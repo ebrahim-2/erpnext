@@ -1,0 +1,10 @@
+{
+ "id": "./index.html", "scope": "./", "start_url": "./index.html",
+ "name": "المحاسبة دون اتصال", "short_name": "المحاسبة",
+ "lang": "ar", "dir": "rtl", "display": "standalone",
+ "theme_color": "#075850", "background_color": "#f4f7f6",
+ "icons": [
+  {"src":"../images/erpnext-logo-192.png","sizes":"192x192","type":"image/png"},
+  {"src":"../images/erpnext-logo.png","sizes":"512x512","type":"image/png"}
+ ]
+}

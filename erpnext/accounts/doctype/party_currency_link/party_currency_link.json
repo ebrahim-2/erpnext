@@ -1,0 +1,103 @@
+{
+ "doctype": "DocType",
+ "creation": "2026-12-17 17:30:00.000000",
+ "modified": "2026-12-17 17:30:00.000000",
+ "name": "Party Currency Link",
+ "module": "Accounts",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "track_changes": 1,
+ "is_submittable": 0,
+ "field_order": [
+  "company",
+  "party_type",
+  "primary_party",
+  "linked_party",
+  "currency",
+  "member_id",
+  "group_currency"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "label": "الشركة",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "options": "Company"
+  },
+  {
+   "fieldname": "party_type",
+   "label": "نوع الطرف",
+   "fieldtype": "Select",
+   "reqd": 1,
+   "options": "Customer\nSupplier"
+  },
+  {
+   "fieldname": "primary_party",
+   "label": "الحساب الرئيسي",
+   "fieldtype": "Dynamic Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "options": "party_type"
+  },
+  {
+   "fieldname": "linked_party",
+   "label": "حساب العملة الأخرى",
+   "fieldtype": "Dynamic Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "اختر سجلًا آخر للطرف نفسه بحساب محاسبي مستقل. لا يتم دمج القيود أو تحويل الأرصدة.",
+   "options": "party_type"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "label": "عملة الحساب المرتبط",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "member_id",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "group_currency",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Auditor",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

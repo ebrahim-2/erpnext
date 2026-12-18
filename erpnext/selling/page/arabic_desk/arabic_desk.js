@@ -241,10 +241,19 @@ frappe.pages["arabic-desk"].on_page_load = function (wrapper) {
 	}
 
 	function invoice() {
-		if (can_create("Sales Invoice"))
+		if (can_create("Sales Invoice")) {
 			button(content, "فاتورة بيع سريعة", "invoice-add", () =>
 				navigator.onLine ? quick_invoice() : offline_form()
 			);
+		}
+		if (
+			(can_read("GL Entry") && can_read("Account")) ||
+			(can_read("Sales Invoice") && (can_create("Sales Invoice") || can_create("Payment Entry")))
+		) {
+			button(content, __("Offline Accounting"), "cloud-sync", () =>
+				window.location.assign("/assets/erpnext/local/index.html")
+			);
+		}
 	}
 
 	function recent() {
@@ -272,7 +281,9 @@ frappe.pages["arabic-desk"].on_page_load = function (wrapper) {
 					$("<bdi>")
 						.text(row.customer_name || row.name)
 						.appendTo(party);
-					$("<small>").text(__(row.status) + " · " + row.name).appendTo(party);
+					$("<small>")
+						.text(__(row.status) + " · " + row.name)
+						.appendTo(party);
 					$('<bdi dir="ltr">').text(format_currency(row.grand_total, row.currency)).appendTo(line);
 				}
 			})
@@ -297,11 +308,24 @@ frappe.pages["arabic-desk"].on_page_load = function (wrapper) {
 
 	function more() {
 		heading("خيارات العمل");
+		for (const [name, title, icon] of [
+			["business-health", "صحة النشاط", "heart"],
+			["party-balances", "أرصدة الطرف بالعملات", "wallet"],
+			["business-day", "ملخص اليوم", "calendar"],
+			["debt-book", "دفتر الديون", "book-open"],
+			["my-money", __("My Money"), "wallet"],
+			["exchange-calculator", "حاسبة الصرف", "calculator"],
+			["adviser-review", "مراجعة التأسيس", "settings"],
+		]) {
+			if (frappe.boot.allowed_pages?.includes(name))
+				button(content, title, icon, () => frappe.set_route(name));
+		}
 		button(content, advanced ? "التبديل إلى الوضع المبسّط" : "عرض الأدوات المتقدمة", "settings", () => {
 			advanced = !advanced;
 			localStorage.setItem(mode_key, advanced ? "1" : "0");
 			render();
 		});
+		list("Remittance Record", "الحوالات", "money-send");
 		list("Item", "الأصناف", "package");
 		list("Payment Entry", "سندات الدفع والقبض", "wallet");
 		if (advanced) {
@@ -337,7 +361,8 @@ frappe.pages["arabic-desk"].on_page_load = function (wrapper) {
 						party_type: "Customer",
 					});
 				recent();
-				if (!can_read("Sales Invoice")) list("Item", "الأصناف", "package");
+				if (!can_read("Sales Invoice")) list("Remittance Record", "الحوالات", "money-send");
+				list("Item", "الأصناف", "package");
 			},
 		],
 		[
