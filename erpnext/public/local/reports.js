@@ -1,4 +1,8 @@
-import { active, entries, money, titles, units, withCurrency } from "./ledger.js";
+import { accountDelta, active, entries, money, titles, tradeAmount, units, withCurrency } from "./ledger.js";
+
+import { masterName } from "./masters.js";
+
+const accountsOf = (data) => [...(data.books?.accounts || []), ...(data.fx?.accounts || [])];
 
 const vouchers = {
 	"Sales Invoice": "فاتورة بيع",
@@ -63,14 +67,23 @@ export function setupReports({ vault, currency, row, el }) {
 		date.parentElement.hidden = party.parentElement.hidden = !movements;
 		account.parentElement.hidden = cash || view.value === "day";
 		const fmt = (value) => money(value, books.precision);
-		const accounts = new Set(books.accounts.map((a) => a.name));
+		const accounts = new Map(accountsOf(data).map((a) => [a.name, a]));
 		const eligible = queue.filter(active);
 		const local = eligible.filter(
-			(q) => q.body.currency === books.currency && entries(q.body).every((r) => accounts.has(r.account))
+			({ body }) =>
+				(body.fx?.base_currency || body.currency) === books.currency &&
+				entries(body).every((r) => {
+					const accountCurrency =
+						r.account === body.control && body.fx ? body.fx.account_currency : books.currency;
+					return accounts.get(r.account)?.account_currency === accountCurrency;
+				})
 		);
+		const display = (amount, code) =>
+			withCurrency(fmt(amount), currency[code] || code || "عملة غير محددة");
 		const label = currency[books.currency] || books.currency;
 		note.textContent = [
-			label + " · الحسابات النشطة المتاحة حتى " + books.as_of,
+			"عملة الشركة " + label + " · الحسابات النشطة المتاحة حتى " + books.as_of,
+			data.fx?.accounts.length && "يظهر كل رصيد بعملة حسابه",
 			local.length !== eligible.length && "استُبعدت قيود محلية بعملة أو حساب غير متاح",
 			books.perpetual &&
 				queue.some(
@@ -79,7 +92,8 @@ export function setupReports({ vault, currency, row, el }) {
 						!q.review &&
 						!q.resolved &&
 						!q.blocked &&
-						(q.body.task === "inventory" || (q.body.stock && q.body.kind === "sale"))
+						(q.body.task === "inventory" ||
+							(q.body.stock && (q.body.kind || q.body.trade) === "sale"))
 				) &&
 				"تظهر قيود تقييم المخزون وتكلفة المبيعات بعد المزامنة",
 			books.partial && "البيانات جزئية حسب صلاحياتك",
@@ -112,17 +126,19 @@ export function setupReports({ vault, currency, row, el }) {
 				if (!Object.hasOwn(sections, key)) continue;
 				const [kind, title] = sections[key];
 				const totals = new Map(rows.map((r) => [r.currency, r.amount]));
-				let change = 0n;
+				const changes = new Map();
 				for (const q of local) {
 					const b = q.body.original ? originals.get(q.body.original) : q.body;
 					if (!b || (b.kind || b.trade) !== kind || b.date !== books.as_of) continue;
-					change +=
-						(q.body.original || q.body.task === "return" ? -1n : 1n) * units(b.total || b.amount);
+					const amount = ["sale", "purchase"].includes(kind) ? tradeAmount(b) : units(b.amount);
+					const delta = q.body.original || q.body.task === "return" ? -amount : amount;
+					changes.set(b.currency, (changes.get(b.currency) || 0n) + delta);
+					if (!totals.has(b.currency)) totals.set(b.currency, "0");
 				}
-				if (!totals.size || change) totals.set(books.currency, totals.get(books.currency) || "0");
+				if (!totals.size) totals.set(books.currency, "0");
 				for (const [code, total] of totals) {
-					const delta = code === books.currency ? change : 0n;
-					const value = code === books.currency ? fmt(units(total) + delta) : total;
+					const delta = changes.get(code) || 0n;
+					const value = delta ? fmt(units(total) + delta) : total;
 					row(
 						output,
 						title,
@@ -139,6 +155,7 @@ export function setupReports({ vault, currency, row, el }) {
 		const pending = local.flatMap((q) =>
 			entries(q.body).map((line) => ({
 				...line,
+				delta: accountDelta(q.body, line),
 				date: q.body.date,
 				description: [
 					q.body.task === "return"
@@ -151,24 +168,30 @@ export function setupReports({ vault, currency, row, el }) {
 				].join(" · "),
 			}))
 		);
-		let debit = 0n,
-			credit = 0n;
+		const totals = new Map();
+		function accumulate(code, value) {
+			const current = totals.get(code) || { debit: 0n, credit: 0n };
+			if (value >= 0n) current.debit += value;
+			else current.credit -= value;
+			totals.set(code, current);
+		}
 		const rows = document.createElement("div");
 		if (movements) {
-			if (books.recent_limited)
+			if (books.recent_limited || data.fx?.recent_limited)
 				add(
 					output,
 					"p",
 					"المتاح آخر " +
 						books.recent_limit +
-						" حركة من النظام مع الحركات المحلية. الإجماليات تخص النتائج المعروضة فقط."
+						" حركة لكل من حسابات عملة الشركة وحسابات العملات الأخرى، مع الحركات المحلية. الإجماليات تخص النتائج المعروضة فقط."
 				);
 			const query = party.value.trim().toLowerCase();
 			const names = new Map();
 			for (const c of data.customers || []) names.set("Customer:" + c.name, c.customer_name);
 			for (const s of books.suppliers || []) names.set("Supplier:" + s.name, s.supplier_name);
-			const partyName = (line) => names.get(line.party_type + ":" + line.party) || line.party;
-			const visible = [...pending.reverse(), ...books.recent]
+			const partyName = (line) =>
+				names.get(line.party_type + ":" + line.party) || masterName(vault.state, line.party);
+			const visible = [...pending.reverse(), ...books.recent, ...(data.fx?.recent || [])]
 				.filter(
 					(line) =>
 						(!date.value || line.date === date.value) &&
@@ -177,27 +200,23 @@ export function setupReports({ vault, currency, row, el }) {
 				)
 				.sort((a, b) => b.date.localeCompare(a.date));
 			for (const line of visible) {
-				const dr = units(line.debit),
-					cr = units(line.credit);
-				debit += dr;
-				credit += cr;
+				const delta = line.delta ?? units(line.debit) - units(line.credit);
+				const code = accounts.get(line.account)?.account_currency || books.currency;
+				accumulate(code, delta);
 				const description =
 					line.description || (vouchers[line.voucher_type] || "مستند") + " · " + line.voucher_no;
 				row(
 					rows,
 					line.account,
 					[line.date, description, partyName(line)].filter(Boolean).join(" · "),
-					[dr && "مدين " + fmt(dr), cr && "دائن " + fmt(cr)].filter(Boolean).join(" · ")
+					(delta < 0n ? "دائن " : "مدين ") + display(delta < 0n ? -delta : delta, code)
 				);
 			}
 		} else {
 			const deltas = new Map();
 			for (const line of pending)
-				deltas.set(
-					line.account,
-					(deltas.get(line.account) || 0n) + units(line.debit) - units(line.credit)
-				);
-			for (const a of books.accounts) {
+				deltas.set(line.account, (deltas.get(line.account) || 0n) + line.delta);
+			for (const a of accounts.values()) {
 				if (
 					cash
 						? !["Bank", "Cash"].includes(a.account_type)
@@ -206,8 +225,7 @@ export function setupReports({ vault, currency, row, el }) {
 					continue;
 				const change = deltas.get(a.name) || 0n;
 				const balance = units(a.balance) + change;
-				if (balance > 0n) debit += balance;
-				else credit -= balance;
+				accumulate(a.account_currency, balance);
 				const direction = balance < 0n ? "دائن " : balance > 0n ? "مدين " : "";
 				row(
 					rows,
@@ -215,7 +233,7 @@ export function setupReports({ vault, currency, row, el }) {
 					change
 						? "رصيد النظام " + fmt(units(a.balance)) + " · التغيّر " + fmt(change)
 						: "حسب آخر تحديث",
-					direction + fmt(balance < 0n ? -balance : balance)
+					direction + display(balance < 0n ? -balance : balance, a.account_currency)
 				);
 			}
 		}
@@ -223,19 +241,24 @@ export function setupReports({ vault, currency, row, el }) {
 			add(output, "p", "لا توجد نتائج مطابقة في البيانات المحفوظة.");
 			return;
 		}
-		row(
-			output,
-			cash ? "صافي الصناديق والبنوك" : movements ? "إجمالي الحركة المعروضة" : "مجموع الأرصدة المعروضة",
-			"مدين " + fmt(debit) + " · دائن " + fmt(credit),
-			"الصافي " + fmt(debit - credit)
-		);
+		for (const [code, { debit, credit }] of totals)
+			row(
+				output,
+				cash
+					? "صافي الصناديق والبنوك"
+					: movements
+					? "إجمالي الحركة المعروضة"
+					: "مجموع الأرصدة المعروضة",
+				"مدين " + fmt(debit) + " · دائن " + fmt(credit),
+				"الصافي " + display(debit - credit, code)
+			);
 		output.append(rows);
 	}
 
 	return function refresh() {
 		const current = account.value;
 		account.replaceChildren(new Option("كل الحسابات", ""));
-		for (const a of vault.state.data.books?.accounts || [])
+		for (const a of accountsOf(vault.state.data))
 			account.add(new Option(a.name, a.name, false, a.name === current));
 		draw();
 	};

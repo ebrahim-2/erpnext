@@ -10,7 +10,7 @@ from uuid import UUID
 import frappe
 from frappe import _
 from frappe.sessions import get_csrf_token
-from frappe.utils import cint, getdate, today
+from frappe.utils import cint, get_system_timezone, getdate, today
 
 RECEIPT = "Offline Sales Receipt"
 INVOICE = "Sales Invoice"
@@ -59,8 +59,10 @@ def session():
 
 
 @frappe.whitelist(methods=["POST"])
-def snapshot(company: str, pending: list | None = None, versions: dict | None = None):
-	from erpnext.accounts import local_cash_count, local_payment
+def snapshot(
+	company: str, pending: list | None = None, versions: dict | None = None, invoices: list | None = None
+):
+	from erpnext.accounts import local_cash_count, local_fx, local_payment
 	from erpnext.accounts.local_balances import get_books
 	from erpnext.accounts.page.business_day.business_day import get_overview
 	from erpnext.selling import local_masters
@@ -122,11 +124,14 @@ def snapshot(company: str, pending: list | None = None, versions: dict | None = 
 		"company": company,
 		"currency": currency,
 		"can_sell": can_sell,
+		"time_zone": get_system_timezone(),
 		"offline_hours": min(168, max(1, cint(frappe.conf.get("local_offline_hours", 24)))),
 		"inventory": local_inventory.snapshot(company),
 		"cash_count": local_cash_count.snapshot(company) if books["can_read_ledger"] else None,
 		"masters": local_masters.snapshot(company),
 		"books": books,
+		"fx": local_fx.snapshot(company) if books["can_read_ledger"] else None,
+		"open_invoices": _open_invoices(company, invoices or []) if books["can_read_ledger"] else [],
 		"payables": local_payment.snapshot(company) if books["permissions"]["payment"] else None,
 		"confirmed": _confirmed(company, pending or []),
 		"collections": _collection_snapshot(company) if can_read_sales and _can_collect() else None,
@@ -145,6 +150,7 @@ def _compact(data, versions):
 		"customers",
 		"items",
 		"books",
+		"fx",
 		"recent",
 		"collections",
 		"payables",
@@ -156,6 +162,59 @@ def _compact(data, versions):
 		result["versions"][section] = digest
 		if versions.get(section) == digest:
 			del result[section]
+	return result
+
+
+def _open_invoices(company, operations):
+	"""Outstanding in control currency, restricted to this profile's submitted invoices.
+
+	Collection and payment lists omit invoices without a matching cash account.
+	Returning goods does not require a cash account or payment permissions.
+	"""
+	from erpnext.accounts.local_balances import _can_read
+
+	if not all(isinstance(op, str) for op in operations):
+		frappe.throw(_("Invalid request ID"))
+	keys = [_operation_key(frappe.session.user, op) for op in operations]
+	result = []
+	for index in range(0, len(keys), 500):
+		receipts = frappe.get_all(
+			RECEIPT,
+			filters={"name": ["in", keys[index : index + 500]], "company": company, "action": "post"},
+			fields=["voucher_type", "invoice_id"],
+			limit=0,
+		)
+		for doctype, party, control in (
+			(INVOICE, "customer", "debit_to"),
+			("Purchase Invoice", "supplier", "credit_to"),
+		):
+			names = [r.invoice_id for r in receipts if r.voucher_type == doctype]
+			fields = [
+				"currency",
+				"party_account_currency",
+				"outstanding_amount",
+				party,
+				control,
+				"due_date",
+				"posting_date",
+			]
+			if not names or not _can_read(doctype, fields):
+				continue
+			for row in frappe.get_list(
+				doctype,
+				filters={
+					"name": ["in", names],
+					"company": company,
+					"docstatus": 1,
+					"is_return": 0,
+					"outstanding_amount": [">", 0],
+				},
+				fields=["name", *fields],
+				order_by="name",
+				limit=0,
+			):
+				row.outstanding_amount = format(Decimal(str(row.outstanding_amount)), "f")
+				result.append(row)
 	return result
 
 

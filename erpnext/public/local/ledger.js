@@ -1,3 +1,4 @@
+import { validateTracking } from "./tracking.js";
 import { masterDependency, resolveMasterRefs } from "./masters.js";
 // Device journal. Keep decimal strings in storage and integer millionths in memory.
 // Never use browser floating point for debit/credit arithmetic.
@@ -58,14 +59,60 @@ function positive(amount) {
 function line(account, debit, credit, party_type = "", party = "") {
 	return { account, debit, credit, party_type, party };
 }
+// Keep the complete source invoice for server matching. Only selected quantities
+// affect the journal, stock and outstanding balances of a credit/debit note.
+export function tradeLines(body) {
+	if (!Object.hasOwn(body, "quantities")) return body.lines;
+	check(
+		body.task === "return" &&
+			Array.isArray(body.quantities) &&
+			body.quantities.length === body.lines.length
+	);
+	const selected = body.lines
+		.map((line, index) => {
+			const qty = body.quantities[index];
+			check(
+				typeof qty === "string" &&
+					/^\d{1,9}(?:\.\d{1,6})?$/.test(qty) &&
+					units(qty) <= units(line.qty),
+				"راجع الكمية المراد إرجاعها."
+			);
+			return { ...line, qty };
+		})
+		.filter((l) => units(l.qty) > 0n);
+	check(selected.length, "أدخل الكمية المراد إرجاعها لصنف واحد على الأقل.");
+	return selected;
+}
+export function tradeAmount(body, precision = 6) {
+	return tradeLines(body).reduce((n, l) => n + product(l.qty, l.rate, precision), 0n);
+}
+export function converted(n, fx, precision = 6) {
+	if (!fx) return n;
+	check(
+		typeof fx.rate === "string" && /^\d{1,9}(?:\.\d{1,9})?$/.test(fx.rate),
+		"أدخل سعر صرف صحيحًا حتى ٩ منازل عشرية."
+	);
+	const [whole, part = ""] = fx.rate.split(".");
+	const rate = BigInt(whole + part.padEnd(9, "0"));
+	check(rate > 0n, "أدخل سعر صرف أكبر من صفر.");
+	const scaled = n * rate,
+		result = scaled / 1000000000n;
+	check(
+		scaled % 1000000000n === 0n && validPrecision(result, precision),
+		"يتجاوز المبلغ بعد التحويل دقة العملة. راجع الكمية وسعر الصرف."
+	);
+	return result;
+}
+export function controlAmount(body) {
+	const amount = tradeAmount(body);
+	return body.fx?.account_currency === body.currency ? amount : converted(amount, body.fx);
+}
+export function accountDelta(body, line) {
+	if (body.fx && line.account === body.control)
+		return (units(line.debit) > 0n ? 1n : -1n) * controlAmount(body);
+	return units(line.debit) - units(line.credit);
+}
 export function entries(body) {
-	if (body.task === "return") {
-		return entries({ ...body, task: undefined, kind: body.trade }).map((r) => ({
-			...r,
-			debit: r.credit,
-			credit: r.debit,
-		}));
-	}
 	if (body.original) return body.reversing.map((r) => ({ ...r, debit: r.credit, credit: r.debit }));
 	if (body.kind === "journal") return body.lines;
 	if (body.kind === "collection")
@@ -78,37 +125,44 @@ export function entries(body) {
 			line(body.control, body.amount, "0", "Supplier", body.supplier),
 			line(body.account, "0", body.amount),
 		];
-	const sale = body.kind === "sale";
-	const rows = body.lines.map((item) => {
-		const amount = money(product(item.qty, item.rate, 6));
+	const sale = (body.kind || body.trade) === "sale";
+	const total = money(converted(tradeAmount(body), body.fx));
+	const rows = tradeLines(body).map((item) => {
+		const amount = money(converted(product(item.qty, item.rate, 6), body.fx));
 		// A perpetual purchase updating stock debits the warehouse asset directly.
 		const account = (!sale && body.stock?.account) || item.account;
 		return line(account, sale ? "0" : amount, sale ? amount : "0");
 	});
 	rows.unshift(
-		line(
-			body.control,
-			sale ? body.total : "0",
-			sale ? "0" : body.total,
-			sale ? "Customer" : "Supplier",
-			body.party
-		)
+		line(body.control, sale ? total : "0", sale ? "0" : total, sale ? "Customer" : "Supplier", body.party)
 	);
-	return rows;
+	return body.task === "return" ? rows.map((r) => ({ ...r, debit: r.credit, credit: r.debit })) : rows;
 }
 
 // Revalidate stored quantities independently of today's catalog. A restored
 // invoice must carry exactly one original balance per line, in the base unit.
 export function invoiceMovements(body) {
-	const { stock, kind, lines } = body;
+	const { stock } = body,
+		kind = body.kind || body.trade,
+		lines = tradeLines(body);
+	const incoming = (kind === "purchase") !== (body.task === "return");
+	const tracked = stock && Object.hasOwn(stock, "tracking");
+	if (tracked)
+		check(
+			stock.tracking &&
+				typeof stock.tracking === "object" &&
+				!Array.isArray(stock.tracking) &&
+				Object.keys(stock.tracking).length > 0 &&
+				Object.keys(stock.tracking).every((code) => lines.some((l) => l.code === code))
+		);
 	const text = (v) => typeof v === "string" && v.trim() && v.length <= 255;
 	const asset = stock && Object.hasOwn(stock, "account");
 	check(
 		["sale", "purchase"].includes(kind) &&
 			!body.original &&
-			!body.task &&
+			(!body.task || body.task === "return") &&
 			text(stock?.warehouse) &&
-			Object.keys(stock).length === (asset ? 3 : 2) &&
+			Object.keys(stock).length === (asset ? 3 : 2) + Number(tracked) &&
 			(!asset || (kind === "purchase" && text(stock.account))) &&
 			stock.before &&
 			typeof stock.before === "object" &&
@@ -135,7 +189,9 @@ export function invoiceMovements(body) {
 			"تحقّق من كمية الصنف."
 		);
 		const before = units(balance);
-		const after = before + (kind === "purchase" ? units(qty) : -units(qty));
+		if (tracked && Object.hasOwn(stock.tracking, code))
+			validateTracking(stock.tracking[code], units(qty));
+		const after = before + (incoming ? units(qty) : -units(qty));
 		check(after >= 0n, "الكمية أكبر من رصيد الصنف في المستودع.");
 		check(after < 10n ** 12n * scale, "الرصيد بعد الحركة كبير جدًا.");
 		return { item: code, warehouse: stock.warehouse, before, after };
@@ -146,6 +202,25 @@ export function validate(body, precision = 6) {
 	check(Object.hasOwn(titles, body.kind) && id.test(body.operation) && /^\d{4}-\d\d-\d\d$/.test(body.date));
 	const text = (v) => typeof v === "string" && v.trim() && v.length <= 255;
 	check([body.actor, body.company, body.currency].every(text));
+	if (Object.hasOwn(body, "fx")) {
+		const fx = body.fx;
+		check(
+			fx &&
+				["sale", "purchase"].includes(body.kind) &&
+				Object.keys(fx).length === 4 &&
+				/^[A-Z]{3}$/.test(fx.base_currency) &&
+				fx.base_currency !== body.currency &&
+				["YER", "YRN", "USD", "SAR"].includes(body.currency) &&
+				[body.currency, fx.base_currency].includes(fx.account_currency) &&
+				positive(fx.base_total) === converted(positive(body.total), fx, precision),
+			"راجع الإجمالي وسعر الصرف وعملة الحساب."
+		);
+	}
+	if (body.fx && body.original) {
+		const source = { ...body, original: undefined };
+		validate(source, precision);
+		check(JSON.stringify(entries(source)) === JSON.stringify(body.reversing));
+	}
 	if (Object.hasOwn(body, "stock")) invoiceMovements(body);
 	if (body.original) check(id.test(body.original) && body.original !== body.operation);
 	else if (["collection", "payment"].includes(body.kind)) {
@@ -166,13 +241,18 @@ export function validate(body, precision = 6) {
 		check(body.lines.length <= 100);
 	} else {
 		check(text(body.party) && positive(body.total) && body.lines.length <= 100);
+		check(
+			body.lines.reduce((n, l) => n + product(l.qty, l.rate, precision), 0n) === units(body.total),
+			"راجع إجمالي الفاتورة."
+		);
+		tradeAmount(body, precision);
 		for (const r of body.lines)
 			check(
 				text(r.unit) &&
 					text(r.code) &&
 					text(r.account) &&
 					typeof r.qty === "string" &&
-					product(r.qty, r.rate, precision) > 0n
+					converted(product(r.qty, r.rate, precision), body.fx, precision) > 0n
 			);
 	}
 	const rows = entries(body);
@@ -230,6 +310,7 @@ export function request(body) {
 				control,
 				party: body.party,
 				total: body.total,
+				...(body.fx ? { fx: body.fx } : {}),
 				...(body.stock ? { stock: body.stock } : {}),
 			},
 		];
@@ -258,8 +339,25 @@ export function enqueue(state, body, form) {
 	setDependencies(state.queue);
 }
 
+// Chain adjustments that rely on the same invoice balance even if they
+// affect different stock bins, including a payment after a partial credit.
+function dependenciesFor(body, queue) {
+	const keys = bins(body);
+	if (body.task === "return" || body.kind === "payment" || body.kind === "collection") {
+		const origin =
+			body.source ||
+			(body.against &&
+				queue.find(
+					(q) =>
+						q.invoice === body.against &&
+						q.body.kind === (body.kind === "payment" ? "purchase" : "sale")
+				)?.body.operation);
+		if (origin) keys.push("invoice:" + origin);
+	}
+	return keys;
+}
 function bins(body) {
-	if (body.stock) return body.lines.map((r) => JSON.stringify([r.code, body.stock.warehouse]));
+	if (body.stock) return tradeLines(body).map((r) => JSON.stringify([r.code, body.stock.warehouse]));
 	if (body.task !== "inventory") return [];
 	const keys = [JSON.stringify([body.item, body.warehouse])];
 	if (body.target) keys.push(JSON.stringify([body.item, body.target]));
@@ -271,16 +369,19 @@ const needsReview = (q) => q && (q.review || q.resolved || q.blocked);
 // movements. A failed prerequisite takes precedence over an unrelated pending one.
 export function dependency(q, queue, priorBins) {
 	const master = masterDependency(q.body, queue);
-	const affected = bins(q.body);
+	const affected = dependenciesFor(q.body, queue);
+	const ref = q.body.original || q.body.source;
+	const source = ref && queue.find((r) => r.body.operation === ref && !r.invoice);
 	if (affected.length) {
 		const prior = priorBins || new Map();
 		if (!priorBins) {
 			for (const r of queue) {
 				if (r.body.operation === q.body.operation) break;
-				if (!r.invoice && !r.resolved) for (const key of bins(r.body)) prior.set(key, r);
+				if (!r.invoice && !r.resolved)
+					for (const key of dependenciesFor(r.body, queue)) prior.set(key, r);
 			}
 		}
-		const parents = affected.map((key) => prior.get(key));
+		const parents = [source, ...affected.map((key) => prior.get(key))];
 		if (priorBins) for (const key of affected) prior.set(key, q);
 		return parents.find(needsReview) || master || parents.find(Boolean);
 	}
@@ -288,9 +389,8 @@ export function dependency(q, queue, priorBins) {
 	if (q.body.task === "master") return null;
 	if (q.body.task === "cash_count")
 		return queue.find((r) => !r.invoice && q.body.depends.includes(r.body.operation));
-	const ref = q.body.original || q.body.source;
 	// Parents already acknowledged on another device may be absent after a restore.
-	return ref && queue.find((r) => r.body.operation === ref && !r.invoice);
+	return source;
 }
 export function setDependencies(queue) {
 	const priorBins = new Map();

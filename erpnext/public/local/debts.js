@@ -1,5 +1,5 @@
 import { masterName } from "./masters.js";
-import { active, money, units, withCurrency } from "./ledger.js";
+import { active, controlAmount, money, units, withCurrency } from "./ledger.js";
 
 // The snapshot already includes acknowledged payments. Only apply movements
 // outside that snapshot, using the local operation ID until ERPNext assigns a name.
@@ -13,7 +13,10 @@ function invoices({ data, queue }, payable) {
 	const balances = new Map();
 	const history = new Map(queue.map((q) => [q.body.operation, q]));
 	const changes = queue.filter(
-		(q) => active(q) && q.body.currency === data.currency && [kind, settlement].includes(q.body.kind)
+		(q) =>
+			active(q) &&
+			(q.body.fx?.base_currency || q.body.currency) === data.currency &&
+			[kind, settlement].includes(q.body.kind || q.body.trade)
 	);
 	const reversed = new Set(changes.filter((q) => q.body.original).map((q) => q.body.original));
 	const warnings = new Set();
@@ -30,8 +33,10 @@ function invoices({ data, queue }, payable) {
 	)
 		warnings.add("استُبعدت عمليات بانتظار المراجعة.");
 	const incomplete = () => warnings.add("تعذّرت مطابقة بعض العمليات. راجع الحساب في النظام بعد المزامنة.");
-	for (const r of source || []) {
-		if (r.currency !== data.currency) continue;
+	// The payment lists cover company-currency invoices. The profile's open
+	// invoices also include FX and non-cash accounts, sometimes with overlap.
+	for (const r of [...(source || []), ...(data.open_invoices || [])]) {
+		if (!r[field] || balances.has(r.name)) continue;
 		try {
 			balances.set(r.name, {
 				name: r.name,
@@ -39,6 +44,7 @@ function invoices({ data, queue }, payable) {
 				label: r[field + "_name"],
 				due: r.due_date,
 				date: r.posting_date,
+				currency: r.party_account_currency || r.currency,
 				remaining: units(r.outstanding_amount),
 			});
 		} catch (error) {
@@ -57,15 +63,37 @@ function invoices({ data, queue }, payable) {
 			name: q.invoice || "محلية · " + b.operation.slice(0, 8),
 			party: b.party,
 			date: b.date,
-			remaining: units(b.total),
+			currency: b.fx?.account_currency || b.currency,
+			remaining: controlAmount(b),
 			local: true,
 		});
 	}
 
+	// Returns and payments must consume the same balance in queue order.
+	// A later payment can quote a balance already reduced by a pending return.
 	for (const q of changes) {
+		if (q.body.task === "return") {
+			const b = q.body;
+			const origin = history.get(b.source);
+			const invoice = origin && balances.get(keyFor(origin));
+			const credit = controlAmount(b);
+			if (
+				!invoice ||
+				origin.body.kind !== kind ||
+				invoice.party !== b.party ||
+				invoice.currency !== (b.fx?.account_currency || b.currency) ||
+				credit > invoice.remaining
+			) {
+				incomplete();
+				continue;
+			}
+			invoice.remaining -= credit;
+			invoice.local = true;
+			continue;
+		}
 		const reverse = Boolean(q.body.original);
 		const original = reverse ? history.get(q.body.original) : q;
-		if (!original || original.body.kind !== q.body.kind || original.body.currency !== data.currency) {
+		if (!original || original.body.kind !== q.body.kind || original.body.currency !== q.body.currency) {
 			incomplete();
 			continue;
 		}
@@ -92,26 +120,23 @@ function invoices({ data, queue }, payable) {
 				name: b.against || invoice.invoice || "محلية · " + b.source.slice(0, 8),
 				party: b[field],
 				date: invoice?.body.date,
+				currency: b.currency,
 				remaining: 0n,
 			};
 			balances.set(key, r);
 			warnings.add("بعض الفواتير المعاد فتحها تحتاج إلى تحديث تاريخ الاستحقاق والرصيد.");
 		}
-		if (!r || r.party !== b[field] || (!reverse && r.remaining !== units(b.outstanding))) {
+		if (
+			!r ||
+			r.party !== b[field] ||
+			r.currency !== b.currency ||
+			(!reverse && (r.remaining !== units(b.outstanding) || value > r.remaining))
+		) {
 			incomplete();
 			continue;
 		}
 		r.remaining += reverse ? value : -value;
 		r.local = true;
-	}
-	for (const q of queue) {
-		if (!active(q) || q.body.task !== "return" || q.body.trade !== kind) continue;
-		const source = history.get(q.body.source);
-		const key = source && keyFor(source);
-		const invoice = balances.get(key);
-		if (invoice && invoice.party === q.body.party && invoice.remaining === units(q.body.total))
-			balances.delete(key);
-		else incomplete();
 	}
 	for (const r of balances.values()) r.label ||= names.get(r.party) || masterName({ data, queue }, r.party);
 	return { rows: [...balances.values()].filter((r) => r.remaining > 0n), warnings: [...warnings] };
@@ -159,13 +184,12 @@ export function setupDebts({ vault, el, row, currency, today }) {
 		const data = vault.state.data;
 		const payable = side.value === "purchase";
 		const { rows, warnings } = invoices(vault.state, payable);
-		const label = currency[data.currency] || data.currency;
 		const date = today();
 		const query = search.value.trim().toLowerCase();
 		const groups = new Map();
-		let total = 0n,
-			overdue = 0n;
-		const fmt = (value) => withCurrency(money(value, 6).replace(/\.?0+$/, ""), label);
+		const totals = new Map();
+		const fmt = (value, code) =>
+			withCurrency(money(value, 6).replace(/\.?0+$/, ""), currency[code] || code);
 		for (const r of rows) {
 			const days = r.due ? (Date.parse(date) - Date.parse(r.due)) / 86400000 : NaN;
 			const bucket = !Number.isFinite(days)
@@ -181,21 +205,25 @@ export function setupDebts({ vault, el, row, currency, today }) {
 				continue;
 			r.days = days;
 			if (query && ![r.party, r.label, r.name].join(" ").toLowerCase().includes(query)) continue;
-			if (!groups.has(r.party)) groups.set(r.party, { label: r.label, rows: [], sum: 0n, late: 0n });
-			const group = groups.get(r.party);
+			const key = JSON.stringify([r.party, r.currency]);
+			if (!groups.has(key))
+				groups.set(key, { label: r.label, currency: r.currency, rows: [], sum: 0n, late: 0n });
+			if (!totals.has(r.currency)) totals.set(r.currency, { sum: 0n, late: 0n });
+			const group = groups.get(key);
+			const total = totals.get(r.currency);
 			group.rows.push(r);
 			group.sum += r.remaining;
-			total += r.remaining;
+			total.sum += r.remaining;
 			if (r.due && r.due < date) {
 				group.late += r.remaining;
-				overdue += r.remaining;
+				total.late += r.remaining;
 			}
 		}
 		add(
 			output,
 			"p",
 			[
-				"الفواتير المتاحة بعملة الشركة فقط، مع العمليات المحلية. لا تشمل القيود اليدوية أو الدفعات غير المخصّصة.",
+				"الأرصدة المتاحة بعملة حساب العميل أو المورّد، مع العمليات المحلية. لا تشمل القيود اليدوية أو الدفعات غير المخصّصة.",
 				data.books?.as_of && "آخر تحديث " + data.books.as_of + ".",
 				...warnings,
 			]
@@ -206,20 +234,24 @@ export function setupDebts({ vault, el, row, currency, today }) {
 			add(output, "p", "لا توجد فواتير مطابقة في البيانات المتاحة.");
 			return;
 		}
-		row(
-			output,
-			query || age.value !== "all" ? "مجموع نتائج البحث" : "مجموع الفواتير المعروضة",
-			"منها متأخر " + fmt(overdue),
-			fmt(total)
-		);
+		for (const [code, total] of totals) {
+			row(
+				output,
+				query || age.value !== "all" ? "مجموع نتائج البحث" : "مجموع الفواتير المعروضة",
+				"منها متأخر " + fmt(total.late, code),
+				fmt(total.sum, code)
+			);
+		}
 		for (const group of [...groups.values()].sort((a, b) => Number(b.late > 0n) - Number(a.late > 0n))) {
 			const details = add(output, "details");
-			const heading = add(details, "summary", group.label + " · " + fmt(group.sum));
+			const heading = add(details, "summary", group.label + " · " + fmt(group.sum, group.currency));
 			heading.className = "entry";
 			add(
 				heading,
 				"small",
-				"عدد الفواتير " + group.rows.length + (group.late ? " · متأخر " + fmt(group.late) : "")
+				"عدد الفواتير " +
+					group.rows.length +
+					(group.late ? " · متأخر " + fmt(group.late, group.currency) : "")
 			);
 			for (const r of group.rows) {
 				const late = r.due && r.due < date;
@@ -232,7 +264,7 @@ export function setupDebts({ vault, el, row, currency, today }) {
 				]
 					.filter(Boolean)
 					.join(" · ");
-				row(details, r.name, caption, fmt(r.remaining), late ? "review" : "");
+				row(details, r.name, caption, fmt(r.remaining, r.currency), late ? "review" : "");
 				if (payable || r.local || warnings.length) continue;
 				const copy = add(details, "button", "نسخ تذكير بالسداد");
 				copy.type = "button";
@@ -245,7 +277,7 @@ export function setupDebts({ vault, el, row, currency, today }) {
 						" لدى " +
 						data.company +
 						" هو " +
-						fmt(r.remaining) +
+						fmt(r.remaining, r.currency) +
 						". إذا تم السداد يرجى تجاهل الرسالة. شكرًا لكم.";
 					try {
 						await navigator.clipboard.writeText(message);

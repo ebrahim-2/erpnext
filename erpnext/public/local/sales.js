@@ -13,7 +13,16 @@ import { setupRecovery } from "./recovery.js";
 import { setupDebts } from "./debts.js";
 import { setupPosting } from "./posting.js";
 import { setupReports } from "./reports.js";
-import { enqueue, request, dependency, setDependencies, updateSnapshot, withCurrency } from "./ledger.js";
+import {
+	enqueue,
+	request,
+	dependency,
+	setDependencies,
+	updateSnapshot,
+	withCurrency,
+	tradeAmount,
+	money,
+} from "./ledger.js";
 let posting, refreshDebts, refreshReports;
 import { setupBackup } from "./backup.js";
 import { setupCollections } from "./collect.js";
@@ -22,7 +31,10 @@ import { openDatabase, read, unlock } from "./vault.js";
 let refreshCollections, inventory, masters, cashCount, recovery;
 const el = (id) => document.getElementById(id);
 const currency = { YER: "ريال يمني قديم", YRN: "ريال يمني جديد", USD: "دولار أمريكي", SAR: "ريال سعودي" };
-const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Aden" }).format(new Date());
+const today = () =>
+	new Intl.DateTimeFormat("sv-SE", { timeZone: vault?.state.data.time_zone || "Asia/Aden" }).format(
+		new Date()
+	);
 const localTime = (ms) => new Date(ms).toLocaleString("ar-YE", { dateStyle: "short", timeStyle: "short" });
 const expiry = (data) => Math.min(data.offline_hours || 24, 168) * 3600000;
 let db,
@@ -363,7 +375,10 @@ function render() {
 				? [
 						info.trade === "sale" ? "مرتجع مبيعات" : "مرتجع مشتريات",
 						masterName(vault.state, info.party),
-						withCurrency(info.total, currency[info.currency] || info.currency),
+						withCurrency(
+							money(tradeAmount(info), data.books?.precision),
+							currency[info.currency] || info.currency
+						),
 						queue.find((r) => r.body.operation === info.source)?.invoice ||
 							info.source.slice(0, 8),
 				  ].join(" · ")
@@ -548,11 +563,15 @@ async function download(state) {
 		)
 		.map((q) => q.body.operation);
 	const versions = state.data.versions || {};
-	const data = await api("snapshot", { company: state.data.company, pending, versions });
+	const invoices = state.queue
+		.filter((q) => q.invoice && !q.body.original && ["sale", "purchase"].includes(q.body.kind))
+		.map((q) => q.body.operation);
+	const data = await api("snapshot", { company: state.data.company, pending, versions, invoices });
 	for (const key of [
 		"customers",
 		"items",
 		"books",
+		"fx",
 		"recent",
 		"collections",
 		"payables",

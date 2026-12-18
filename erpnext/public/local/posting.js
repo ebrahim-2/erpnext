@@ -1,7 +1,12 @@
-import { invoiceStock, verifyInvoiceStock } from "./inventory.js";
+import { trackingFields, trackingLabel } from "./tracking.js";
+import { stockCatalog, invoiceStock, verifyInvoiceStock } from "./inventory.js";
 import { capture, refill } from "./recovery.js";
 import { masterDirectory, masterName, translatedMasterRef } from "./masters.js";
 import {
+	converted,
+	accountDelta,
+	controlAmount,
+	tradeAmount,
 	setDependencies,
 	enqueue,
 	active,
@@ -98,6 +103,58 @@ export function setupPosting({
 	const dialog = el("confirmPosting");
 	const display = (value) =>
 		withCurrency(money(value, books().precision), currency[books().currency] || books().currency);
+	function displayTrade(b) {
+		return b.fx
+			? withCurrency(b.total, currency[b.currency] || b.currency) +
+					" · " +
+					display(units(b.fx.base_total))
+			: display(units(b.total || b.amount));
+	}
+	function lineValue(body, line) {
+		const debit = units(line.debit) > 0n;
+		const raw = debit ? line.debit : line.credit;
+		const foreign =
+			body.fx && line.account === body.control && body.fx.account_currency === body.currency;
+		const side = debit ? "مدين " : "دائن ";
+		return (
+			side +
+			(body.fx ? display(units(raw)) : money(units(raw), books().precision)) +
+			(foreign ? " · " + withCurrency(body.total, currency[body.currency] || body.currency) : "")
+		);
+	}
+	function canCancel(q, state = vault.state) {
+		if (!q) return false;
+		const b = q.body;
+		if (!["sale", "purchase"].includes(b.kind)) return true;
+		if (
+			state.queue.some(
+				(r) =>
+					!r.resolved &&
+					(r.body.source === b.operation ||
+						r.body.original === b.operation ||
+						(q.invoice && r.body.against === q.invoice)) &&
+					(r.body.task || r.body.kind || !r.invoice) &&
+					!reversed(r)
+			)
+		)
+			return false;
+		if (!q.included) return true;
+		const sale = b.kind === "sale";
+		const due = (
+			state.data.open_invoices || (sale ? state.data.collections?.due : state.data.payables)
+		)?.find(
+			(r) =>
+				r.name === q.invoice &&
+				(sale ? r.customer : r.supplier) === b.party &&
+				(sale ? r.debit_to : r.credit_to) === b.control
+		);
+		return (
+			due &&
+			due.currency === b.currency &&
+			(due.party_account_currency || due.currency) === (b.fx?.account_currency || b.currency) &&
+			units(due.outstanding_amount) === controlAmount(b)
+		);
+	}
 	const parties = (sale) =>
 		(sale ? directory().customers : directory().suppliers)
 			.filter((r) => !r.default_currency || r.default_currency === books().currency)
@@ -110,31 +167,22 @@ export function setupPosting({
 		const known = new Set(books().accounts.map((a) => a.name));
 		function append(r) {
 			if (!known.has(r.control)) return;
-			if (
-				queue.some(
-					(q) =>
-						q.body.task === "return" &&
-						!q.included &&
-						q.body.trade === (pay ? "purchase" : "sale") &&
-						!q.resolved &&
-						(q.body.source === r.source ||
-							(r.against &&
-								queue.some(
-									(v) => v.body.operation === q.body.source && v.invoice === r.against
-								)))
-				)
-			)
-				return;
+			const origin =
+				r.source ||
+				queue.find((q) => q.invoice === r.against && q.body.kind === (pay ? "purchase" : "sale"))
+					?.body.operation;
 			const relevant = queue.filter(
 				(q) =>
-					(q.body.against &&
+					!q.included &&
+					!q.resolved &&
+					(q.body.kind || q.body.task || !q.invoice) &&
+					((r.against &&
 						q.body.against === r.against &&
 						(pay ? q.body.kind === "payment" : q.body.kind !== "payment")) ||
-					(q.body.source && q.body.source === r.source)
+						(origin && (q.body.source === origin || q.body.original === origin)))
 			);
-			if (relevant.some((q) => !q.invoice && !q.resolved)) return;
-			const remaining =
-				units(r.outstanding) - relevant.filter(active).reduce((v, q) => v + units(q.body.amount), 0n);
+			if (relevant.some((q) => q.review || q.blocked || q.body.task !== "return")) return;
+			const remaining = units(r.outstanding) - relevant.reduce((n, q) => n + tradeAmount(q.body), 0n);
 			if (remaining <= 0n) return;
 			list.push({
 				...r,
@@ -156,7 +204,13 @@ export function setupPosting({
 			});
 		}
 		for (const q of queue) {
-			if (q.body.kind !== (pay ? "purchase" : "sale") || q.body.original || !active(q) || reversed(q))
+			if (
+				q.body.kind !== (pay ? "purchase" : "sale") ||
+				q.body.original ||
+				q.body.fx ||
+				!active(q) ||
+				reversed(q)
+			)
 				continue;
 			const b = q.body;
 			append({
@@ -272,6 +326,22 @@ export function setupPosting({
 	}
 	function trade(sale) {
 		const { defaults } = books();
+		const fx = vault.state.data.fx,
+			base = books().currency;
+		const label = (code) => currency[code] || code;
+		const fxAvailable = Boolean(fx?.currencies?.length);
+		const code = field(
+			panel,
+			"عملة الفاتورة",
+			"invoiceCurrency",
+			[base, ...(fx?.currencies || [])].map((name) => ({ name, label: label(name) })),
+			base
+		);
+		code.parentNode.hidden = !fxAvailable;
+		const foreign = () => Boolean(code && code.value !== base);
+		const exchange = add(panel, "div");
+		const rateInput = field(exchange, "سعر الصرف", "conversionRate");
+		const guidance = add(exchange, "small");
 		const party = field(panel, sale ? "العميل" : "المورّد", "party", parties(sale));
 		const control = field(
 			panel,
@@ -280,6 +350,81 @@ export function setupPosting({
 			accounts((a) => a.account_type === (sale ? "Receivable" : "Payable")),
 			sale ? defaults.receivable : defaults.payable
 		);
+		const mappings = new Map((fx?.[sale ? "customers" : "suppliers"] || []).map((p) => [p.name, p]));
+		const canUse = (p) => p && p.can_fx !== false && [base, code.value].includes(p.currency);
+		function selectControl() {
+			if (!foreign()) return;
+			const mapping = mappings.get(party.value);
+			control.replaceChildren(new Option("اختر الطرف أولًا", ""));
+			if (canUse(mapping)) {
+				control.add(new Option(mapping.account + " · " + label(mapping.currency), mapping.account));
+				control.value = mapping.account;
+			}
+		}
+		function updateCurrency() {
+			if (!code.value) {
+				code.parentNode.hidden = false;
+				exchange.hidden = rateInput.disabled = true;
+				party.replaceChildren(new Option("اختر عملة متاحة", ""));
+				return;
+			}
+			const active = foreign();
+			exchange.hidden = rateInput.disabled = !active;
+			rateInput.required = active;
+			rateInput.value = "";
+			const choices = active
+				? (sale ? directory().customers : directory().suppliers)
+						.filter(
+							(p) =>
+								canUse(mappings.get(p.name)) &&
+								(!p.default_currency || [base, code.value].includes(p.default_currency))
+						)
+						.map((p) => ({ name: p.name, label: p.customer_name || p.supplier_name }))
+				: parties(sale).filter(
+						(p) => !mappings.has(p.name) || mappings.get(p.name).currency === base
+				  );
+			party.replaceChildren(
+				new Option(choices.length ? "اختر" : "لا يوجد طرف متوافق مع العملة", ""),
+				...choices.map((p) => new Option(p.label, p.name))
+			);
+			if (active) {
+				const quotes = fx.quotes.filter(
+					(r) =>
+						(r.from_currency === code.value && r.to_currency === base) ||
+						(r.to_currency === code.value && r.from_currency === base)
+				);
+				guidance.textContent = [
+					"أدخل قيمة وحدة واحدة من " + label(code.value) + " بعملة " + label(base) + ".",
+					...quotes.map((r) =>
+						[
+							r.cost_center,
+							r.date,
+							"من " + label(r.from_currency) + " إلى " + label(r.to_currency),
+							"شراء " + r.buying_rate,
+							"بيع " + r.selling_rate,
+							r.stale && "سعر قديم",
+						]
+							.filter(Boolean)
+							.join(" · ")
+					),
+				].join(" ");
+				selectControl();
+			} else {
+				control.replaceChildren(
+					new Option("اختر", ""),
+					...accounts((a) => a.account_type === (sale ? "Receivable" : "Payable")).map(
+						(a) => new Option(a.name, a.name)
+					)
+				);
+				control.value = (sale ? defaults.receivable : defaults.payable) || "";
+			}
+			for (const input of panel.querySelectorAll("[name=rate]")) input.value = "";
+			estimate();
+		}
+		party.onchange = selectControl;
+		code.onchange = updateCurrency;
+		exchange.hidden = true;
+		rateInput.disabled = true;
 		const items = sale ? directory().items : directory().buy_items;
 		const stockData = vault.state.data.inventory;
 		const warehouses = stockData?.can_move
@@ -312,8 +457,15 @@ export function setupPosting({
 				sale ? defaults.income : defaults.expense
 			);
 			const stock = add(line, "small");
+			const picks = trackingFields(line, () => vault.state);
+			line.pick = picks.read;
 			let current, stocked;
 			line.updateAccount = () => {
+				picks.show(
+					stockCatalog(vault.state)?.items.find((i) => i.name === item.value),
+					selectedWarehouse(),
+					sale ? "sale" : "receipt"
+				);
 				stocked = !sale && books().perpetual && current?.is_stock_item;
 				account.disabled = account.parentNode.hidden = Boolean(stocked);
 				stock.textContent = stocked
@@ -325,7 +477,8 @@ export function setupPosting({
 			item.onchange = () => {
 				current = items.find((r) => r.name === item.value);
 				unit.textContent = current?.unit || current?.stock_uom || "";
-				rate.value = sale && current?.reference != null ? String(current.reference) : "";
+				rate.value =
+					!foreign() && sale && current?.reference != null ? String(current.reference) : "";
 				line.updateAccount();
 				estimate();
 			};
@@ -374,11 +527,30 @@ export function setupPosting({
 					: "لا تُحدّث هذه الفاتورة المخزون.")
 		);
 		return () => {
+			if (!code.value) throw new RangeError("اختر عملة متاحة وراجع أسعار الأصناف.");
 			if (warehouse.selectedIndex < 0)
 				throw new RangeError("لم يعد المستودع متاحًا. اختر مستودعًا آخر أو اختر عدم تحديث المخزون.");
 			const lines = Array.from(rows.children, (r) => r.read());
 			const sum = lines.reduce((v, r) => v + product(r.qty, r.rate, books().precision), 0n);
+			const tracking = Object.fromEntries(
+				Array.from(rows.children, (r, i) => [lines[i].code, r.pick()]).filter(([, pick]) => pick)
+			);
+			const extras = {};
+			if (foreign()) {
+				const mapping = mappings.get(party.value);
+				if (!canUse(mapping) || mapping.account !== control.value)
+					throw new RangeError("اختر طرفًا له حساب متوافق مع العملة.");
+				extras.currency = code.value;
+				const rate = number(rateInput.value);
+				extras.fx = {
+					rate,
+					base_total: money(converted(sum, { rate }, books().precision), books().precision),
+					base_currency: base,
+					account_currency: mapping.currency,
+				};
+			}
 			return {
+				...extras,
 				party: party.value,
 				control: control.value,
 				lines,
@@ -388,7 +560,10 @@ export function setupPosting({
 								vault.state,
 								sale ? "sale" : "purchase",
 								selectedWarehouse(),
-								lines
+								lines,
+								tracking,
+								false,
+								date.value
 							),
 					  }
 					: {}),
@@ -481,7 +656,7 @@ export function setupPosting({
 					display(credit) +
 					" · الفرق " +
 					display(debit - credit);
-			} else el("estimate").textContent = "الإجمالي " + display(units(b.total || b.amount));
+			} else el("estimate").textContent = "الإجمالي " + displayTrade(b);
 		} catch {
 			el("estimate").textContent = "";
 		}
@@ -492,7 +667,7 @@ export function setupPosting({
 		if (
 			!info.permissions[action] ||
 			b.company !== vault.state.data.company ||
-			b.currency !== info.currency ||
+			(b.fx?.base_currency || b.currency) !== info.currency ||
 			!info.from_date ||
 			b.date < info.from_date ||
 			b.date > today() ||
@@ -500,20 +675,54 @@ export function setupPosting({
 			info.closed.some((c) => c.kind === b.kind && b.date >= c.from_date && b.date <= c.to_date)
 		)
 			throw new RangeError("راجع الصلاحية وتاريخ الترحيل والفترة المحاسبية.");
+		if (b.original && !canCancel(vault.state.queue.find((q) => q.body.operation === b.original)))
+			throw new RangeError("تغيّر رصيد الفاتورة أو وُجدت عملية مرتبطة بها. راجع السجل.");
+		if (
+			!b.original &&
+			["collection", "payment"].includes(b.kind) &&
+			!dues(b.kind === "payment").some(
+				(r) =>
+					r.source === b.source &&
+					r.against === b.against &&
+					r.customer === (b.customer || b.supplier) &&
+					r.control === b.control &&
+					r.outstanding === b.outstanding
+			)
+		)
+			throw new RangeError("تغيّر الرصيد. أعد اختيار الفاتورة.");
 		const total = validate(b, info.precision);
+		const fx = vault.state.data.fx;
+		const currentParty =
+			b.fx &&
+			(b.kind === "sale" ? directory().customers : directory().suppliers).find(
+				(r) => r.name === b.party
+			);
+		if (
+			b.fx &&
+			!b.original &&
+			(!currentParty ||
+				(currentParty.default_currency &&
+					![info.currency, b.currency].includes(currentParty.default_currency)) ||
+				!fx?.currencies.includes(b.currency) ||
+				!fx[b.kind === "sale" ? "customers" : "suppliers"].some(
+					(r) =>
+						r.name === b.party &&
+						r.account === b.control &&
+						r.currency === b.fx.account_currency &&
+						r.can_fx !== false
+				))
+		)
+			throw new RangeError("تغيّرت العملة أو حساب الطرف. راجع الاختيار.");
 		if (b.stock) verifyInvoiceStock(vault.state, b);
 		const changes = new Map();
-		function accumulate(line) {
-			changes.set(
-				line.account,
-				(changes.get(line.account) || 0n) + units(line.debit) - units(line.credit)
-			);
+		function accumulate(body, line) {
+			changes.set(line.account, (changes.get(line.account) || 0n) + accountDelta(body, line));
 		}
-		for (const l of entries(b)) accumulate(l);
+		for (const l of entries(b)) accumulate(b, l);
 		for (const q of vault.state.queue.filter(active))
-			for (const l of entries(q.body)) if (changes.has(l.account)) accumulate(l);
+			for (const l of entries(q.body)) if (changes.has(l.account)) accumulate(q.body, l);
 		for (const [name, delta] of changes) {
-			const a = info.accounts.find((r) => r.name === name);
+			const a = [...info.accounts, ...(fx?.accounts || [])].find((r) => r.name === name);
 			if (!a) throw new RangeError("تحقّق من صلاحية الحساب وعملته.");
 			const balance = units(a.balance) + delta;
 			if (
@@ -529,11 +738,13 @@ export function setupPosting({
 		const total = verify(b);
 		candidate = b;
 		el("postError").textContent = "";
-		el("previewTitle").textContent = (b.original ? "عكس " : "") + titles[b.kind] + " · " + display(total);
+		el("previewTitle").textContent =
+			(b.original ? "عكس " : "") + titles[b.kind] + " · " + (b.fx ? displayTrade(b) : display(total));
 		el("previewDetail").textContent = [
 			b.company,
 			b.date,
 			masterName(vault.state, b.party || b.customer || b.supplier),
+			b.fx && "سعر الصرف " + b.fx.rate,
 			b.remark,
 			b.against || b.source?.slice(0, 8),
 			b.original?.slice(0, 8),
@@ -542,13 +753,7 @@ export function setupPosting({
 			.join(" · ");
 		const out = el("breakdown");
 		out.replaceChildren();
-		for (const r of entries(b))
-			row(
-				out,
-				r.account,
-				masterName(vault.state, r.party),
-				units(r.debit) > 0n ? "مدين " + r.debit : "دائن " + r.credit
-			);
+		for (const r of entries(b)) row(out, r.account, masterName(vault.state, r.party), lineValue(b, r));
 		if (b.stock) {
 			add(out, "strong", (b.kind === "sale" ? "صرف من " : "استلام في ") + b.stock.warehouse);
 			for (const l of b.lines) {
@@ -556,7 +761,15 @@ export function setupPosting({
 				const after = before + (b.kind === "sale" ? -1n : 1n) * units(l.qty);
 				row(
 					out,
-					masterName(vault.state, l.code),
+					[
+						masterName(vault.state, l.code),
+						trackingLabel(
+							b.stock.tracking?.[l.code],
+							stockCatalog(vault.state)?.items.find((i) => i.name === l.code)
+						),
+					]
+						.filter(Boolean)
+						.join(" · "),
 					"قبل الحركة " + b.stock.before[l.code],
 					"بعد الحركة " + money(after).replace(/\.?0+$/, "")
 				);
@@ -632,6 +845,7 @@ export function setupPosting({
 			(currency[data.currency] || data.currency) + " · آخر أرصدة مؤكدة " + data.as_of;
 		const next = JSON.stringify([data.currency, modesAllowed]);
 		const version = JSON.stringify([
+			vault.state.data.versions?.fx,
 			vault.state.data.versions?.items,
 			vault.state.data.versions?.customers,
 			vault.state.data.inventory?.warehouses,
@@ -686,7 +900,12 @@ export function setupPosting({
 			b.remark || masterName(vault.state, b.party || b.customer || b.supplier),
 			b.against || b.source?.slice(0, 8),
 			b.original?.slice(0, 8),
-			withCurrency(money(validate(b), 6).replace(/\.?0+$/, ""), currency[b.currency] || b.currency),
+			b.fx
+				? displayTrade(b)
+				: withCurrency(
+						money(validate(b), 6).replace(/\.?0+$/, ""),
+						currency[b.currency] || b.currency
+				  ),
 		]
 			.filter(Boolean)
 			.join(" · ");
@@ -700,12 +919,7 @@ export function setupPosting({
 		const expand = add(item, "details");
 		add(expand, "summary", "تفاصيل القيد");
 		add(expand, "small", b.operation);
-		if (b.stock)
-			add(
-				expand,
-				"small",
-				"المستودع · " + b.stock.warehouse + " · الإرجاع والإلغاء من الفاتورة في النظام."
-			);
+		if (b.stock) add(expand, "small", "المستودع · " + b.stock.warehouse);
 		if (b.lines && kind !== "journal")
 			for (const l of b.lines)
 				add(expand, "small", masterName(vault.state, l.code) + " · " + l.qty + " × " + l.rate);
@@ -713,13 +927,7 @@ export function setupPosting({
 			add(
 				expand,
 				"small",
-				[
-					l.account,
-					masterName(vault.state, l.party),
-					units(l.debit) > 0n ? "مدين " + l.debit : "دائن " + l.credit,
-				]
-					.filter(Boolean)
-					.join(" · ")
+				[l.account, masterName(vault.state, l.party), lineValue(b, l)].filter(Boolean).join(" · ")
 			);
 		const actions = add(item, "div");
 		returns.offer(q, actions);
@@ -757,25 +965,24 @@ export function setupPosting({
 			!q.resolved &&
 			books()?.permissions["cancel_" + kind] &&
 			!reversed(q) &&
+			canCancel(q) &&
 			!vault.state.queue.some(
 				(r) => r.body.task === "return" && r.body.source === b.operation && !r.resolved
 			)
 		) {
 			button(actions, "عكس القيد", () => {
 				try {
-					if (
-						["sale", "purchase"].includes(kind) &&
-						vault.state.queue.some(
-							(v) =>
-								!v.resolved &&
-								!v.body.original &&
-								(v.body.source === b.operation ||
-									(q.invoice && v.body.against === q.invoice)) &&
-								!reversed(v)
-						)
-					)
-						throw new RangeError("اعكس السند المرتبط أولًا.");
-					preview({ ...base(kind), date: today(), original: b.operation, reversing: entries(b) });
+					const reversal = {
+						...base(kind),
+						date: today(),
+						original: b.operation,
+						reversing: entries(b),
+					};
+					if (b.fx) {
+						const { currency, fx, control, party, lines, total } = b;
+						Object.assign(reversal, { currency, fx, control, party, lines, total });
+					}
+					preview(reversal);
 				} catch (err) {
 					notice(err.message);
 				}

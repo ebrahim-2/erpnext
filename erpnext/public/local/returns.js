@@ -1,5 +1,17 @@
-import { enqueue, money, product, units, validate, withCurrency } from "./ledger.js";
+import {
+	enqueue,
+	money,
+	units,
+	validate,
+	withCurrency,
+	tradeAmount,
+	tradeLines,
+	controlAmount,
+	converted,
+} from "./ledger.js";
 import { masterDirectory, masterName } from "./masters.js";
+import { invoiceStock, stockCatalog } from "./inventory.js";
+import { trackingLabel } from "./tracking.js";
 
 const fields = [
 	"task",
@@ -17,7 +29,7 @@ const fields = [
 ];
 const lineFields = ["code", "unit", "qty", "rate", "account"];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
+const short = (n) => money(n).replace(/\.?0+$/, "");
 function exact(row, keys) {
 	return (
 		row &&
@@ -25,10 +37,11 @@ function exact(row, keys) {
 		keys.every((k) => Object.hasOwn(row, k) && (k === "lines" || typeof row[k] === "string"))
 	);
 }
-
 export function validateReturn(body, precision = 6) {
+	const common = { ...body };
+	for (const key of ["stock", "fx", "quantities"]) delete common[key];
 	if (
-		!exact(body, fields) ||
+		!exact(common, fields) ||
 		body.task !== "return" ||
 		!["sale", "purchase"].includes(body.trade) ||
 		!uuid.test(body.source) ||
@@ -45,60 +58,90 @@ export function validateReturn(body, precision = 6) {
 	return validate({ ...body, kind: body.trade }, precision);
 }
 
-// An acknowledged invoice needs a matching open balance. Missing from a partial
-// snapshot is not evidence that it is still unpaid.
+// Keep per-line and per-serial limits even after earlier notes reach the server.
+// The confirmed balance already includes those notes and any cash settlements.
 function available(q, { data, queue }, date) {
-	if (!q || q.review || q.blocked || q.resolved) return false;
+	if (!q || q.review || q.blocked || q.resolved) return;
 	const b = q.body,
 		books = data.books;
 	if (
 		b.original ||
-		b.stock ||
 		!["sale", "purchase"].includes(b.kind) ||
 		!books?.can_read_ledger ||
 		!books.permissions[b.kind] ||
+		(b.stock && !data.inventory?.can_move) ||
 		b.actor !== data.user ||
 		b.company !== data.company ||
-		b.currency !== data.currency ||
-		b.currency !== books.currency ||
+		(b.fx?.base_currency || b.currency) !== books.currency ||
 		date < b.date ||
 		!books.from_date ||
 		date < books.from_date ||
 		date > books.to_date ||
 		books.closed.some((c) => c.kind === b.kind && date >= c.from_date && date <= c.to_date)
 	)
-		return false;
+		return;
 	const sale = b.kind === "sale";
-	if (
-		queue.some(
-			({ body: r, resolved }) =>
-				!resolved &&
-				(r.original === b.operation ||
-					r.source === b.operation ||
-					(q.invoice &&
-						r.against === q.invoice &&
-						(sale ? r.kind !== "payment" : r.kind === "payment")))
+	let balance = controlAmount(b);
+	if (q.included) {
+		if (!q.invoice) return;
+		const due = (data.open_invoices || (sale ? data.collections?.due : data.payables))?.find(
+			(r) =>
+				r.name === q.invoice &&
+				(sale ? r.customer : r.supplier) === b.party &&
+				(sale ? r.debit_to : r.credit_to) === b.control
+		);
+		if (
+			!due ||
+			due.currency !== b.currency ||
+			(due.party_account_currency || due.currency) !== (b.fx?.account_currency || b.currency)
 		)
-	)
-		return false;
-	if (!q.invoice) return !q.included;
-	const due = (sale ? data.collections?.due : data.payables)?.find((r) => r.name === q.invoice);
-	if (
-		!due ||
-		due.currency !== b.currency ||
-		(sale ? due.customer : due.supplier) !== b.party ||
-		(sale ? due.debit_to : due.credit_to) !== b.control
-	)
-		return false;
-	try {
-		return units(due.outstanding_amount) === units(b.total);
-	} catch {
-		return false;
+			return;
+		balance = units(due.outstanding_amount);
 	}
+	const remaining = b.lines.map((l) => units(l.qty));
+	const used = new Set();
+	for (const r of queue) {
+		const note = r.body;
+		if (r.resolved) continue;
+		if (note.original === b.operation) return;
+		if (
+			note.source !== b.operation &&
+			!(
+				q.invoice &&
+				note.against === q.invoice &&
+				(sale ? note.kind !== "payment" : note.kind === "payment")
+			)
+		)
+			continue;
+		if (!note.kind && !note.task) {
+			if (r.invoice) continue;
+			return;
+		}
+		if (r.review || r.blocked) return;
+		if (note.task === "return") {
+			note.lines.forEach((l, i) => {
+				remaining[i] -= units(note.quantities?.[i] ?? l.qty);
+			});
+			for (const pick of Object.values(note.stock?.tracking || {}))
+				for (const s of pick.serials) used.add(s.toLowerCase());
+			if (!r.included) balance -= controlAmount(note);
+		} else if (!r.included) balance -= units(note.amount);
+	}
+	if (balance <= 0n || !remaining.some((n) => n > 0n)) return;
+	return {
+		balance,
+		remaining,
+		used,
+		full: balance === controlAmount(b) && remaining.every((n, i) => n === units(b.lines[i].qty)),
+	};
 }
 
-function payload(b, date, operation) {
-	return {
+function payload(state, q, date, operation, selection) {
+	const limit = available(q, state, date);
+	if (!limit || (!selection && !limit.full))
+		throw new RangeError("تغيّرت الفاتورة أو رصيدها. راجع السجل وأعد المحاولة.");
+	const b = q.body;
+	const body = {
 		task: "return",
 		actor: b.actor,
 		operation,
@@ -112,8 +155,43 @@ function payload(b, date, operation) {
 		control: b.control,
 		lines: structuredClone(b.lines),
 	};
+	if (b.fx) body.fx = structuredClone(b.fx);
+	if (selection) body.quantities = selection.map((r) => r.qty);
+	const lines = tradeLines(body);
+	if (controlAmount(body) > limit.balance)
+		throw new RangeError("قيمة المرتجع أكبر من الرصيد المستحق للفاتورة.");
+	const picks = new Map();
+	b.lines.forEach((line, i) => {
+		const qty = units(body.quantities?.[i] ?? line.qty);
+		if (qty > limit.remaining[i]) throw new RangeError("الكمية أكبر من المتبقي من الصنف.");
+		const pick = b.stock?.tracking?.[line.code];
+		if (!pick || !qty) return;
+		const serials = selection ? selection[i].serials : pick.serials;
+		if (serials.some((s) => !pick.serials.includes(s) || limit.used.has(s.toLowerCase())))
+			throw new RangeError("اختر رقمًا تسلسليًا من الفاتورة لم يسبق إرجاعه.");
+		picks.set(line.code, { batch: pick.batch, serials });
+	});
+	if (b.stock) {
+		body.stock = invoiceStock(
+			state,
+			b.kind,
+			b.stock.warehouse,
+			lines,
+			Object.fromEntries(picks),
+			true,
+			date
+		);
+		if (b.stock.account !== body.stock.account)
+			throw new RangeError("تغيّر حساب المستودع. راجع الفاتورة.");
+	}
+	validateReturn(body, state.data.books.precision);
+	const accounts = new Set(
+		[...state.data.books.accounts, ...(state.data.fx?.accounts || [])].map((a) => a.name)
+	);
+	if (!accounts.has(b.control) || lines.some((l) => !accounts.has(l.account)))
+		throw new RangeError("راجع حسابات الفاتورة وصلاحياتك قبل تسجيل المرتجع.");
+	return body;
 }
-
 function add(parent, tag, text = "") {
 	const node = document.createElement(tag);
 	node.textContent = text;
@@ -121,7 +199,19 @@ function add(parent, tag, text = "") {
 	return node;
 }
 
-export function setupReturns({ vault, el, row, today, notice, render, sync, expired, tab, currency }) {
+export function setupReturns({
+	vault,
+	el,
+	row,
+	today,
+	number,
+	notice,
+	render,
+	sync,
+	expired,
+	tab,
+	currency,
+}) {
 	const dialog = add(el("workspace"), "dialog");
 	dialog.id = "confirmReturn";
 	const title = add(dialog, "h2");
@@ -129,15 +219,12 @@ export function setupReturns({ vault, el, row, today, notice, render, sync, expi
 	title.tabIndex = -1;
 	dialog.setAttribute("aria-labelledby", title.id);
 	const details = add(dialog, "div");
+	const total = add(dialog, "strong");
+	total.setAttribute("aria-live", "polite");
 	add(
 		dialog,
 		"p",
-		"يخصم المرتجع كامل المبلغ من رصيد الفاتورة. تبقى الفاتورة الأصلية في السجل. لا تتغير كميات المخزون ولا تُسجّل دفعة نقدية."
-	);
-	add(
-		dialog,
-		"p",
-		"يُسجّل المرتجع على هذا الجهاز أولًا. عند المزامنة يتحقّق النظام من الفاتورة ورصيدها قبل الاعتماد."
+		"تُخصم قيمة المرتجع من رصيد الفاتورة دون دفعة نقدية. يُحفظ المرتجع على الجهاز ويُعتمد بعد التحقّق عند المزامنة."
 	);
 	const error = add(dialog, "p");
 	error.id = "returnError";
@@ -150,79 +237,107 @@ export function setupReturns({ vault, el, row, today, notice, render, sync, expi
 	back.type = "button";
 	back.id = "backFromReturn";
 	back.onclick = () => dialog.close();
-	dialog.oncancel = (event) => {
-		if (save.disabled) event.preventDefault();
+	dialog.oncancel = (e) => {
+		if (back.disabled) e.preventDefault();
 	};
 	let candidate;
 	dialog.onclose = () => {
 		candidate = null;
-	};
-
-	function verify(state, b) {
-		const q = state.queue.find((r) => r.body.operation === b.source);
-		if (
-			!available(q, state, today()) ||
-			b.date !== today() ||
-			JSON.stringify(payload(q.body, b.date, b.operation)) !== JSON.stringify(b)
-		)
-			throw new RangeError("تغيّرت الفاتورة أو رصيدها أو صلاحياتك. راجع السجل وأعد المحاولة.");
-		validateReturn(b, state.data.books.precision);
-		const accounts = new Set(state.data.books.accounts.map((a) => a.name));
-		if (!accounts.has(b.control) || b.lines.some((r) => !accounts.has(r.account)))
-			throw new RangeError("راجع حسابات الفاتورة وصلاحياتك قبل تسجيل المرتجع.");
-	}
-
-	function preview(q) {
-		if (expired()) return;
-		const b = payload(q.body, today(), crypto.randomUUID());
-		verify(vault.state, b);
-		const sale = b.trade === "sale";
-		const directory = masterDirectory(vault.state);
-		const party = (sale ? directory.customers : directory.suppliers).find((p) => p.name === b.party);
-		const items = sale ? directory.items : directory.buy_items;
-		const precision = vault.state.data.books.precision;
-		const display = (value) => withCurrency(value, currency[b.currency] || b.currency);
-		title.textContent = sale ? "مرتجع مبيعات كامل" : "مرتجع مشتريات كامل";
 		details.replaceChildren();
-		add(details, "p", b.company + " · تاريخ الإرجاع " + b.date);
+	};
+	function preview(q, partial) {
+		if (expired()) return;
+		const b = q.body,
+			sale = b.kind === "sale";
+		const limit = available(q, vault.state, today());
+		if (!limit) return;
+		const directory = masterDirectory(vault.state);
+		const items = sale ? directory.items : directory.buy_items;
+		const catalog = stockCatalog(vault.state);
+		const precision = vault.state.data.books.precision;
+		const display = (n, code = b.currency) => withCurrency(money(n, precision), currency[code] || code);
+		title.textContent = (sale ? "مرتجع مبيعات" : "مرتجع مشتريات") + (partial ? " جزئي" : " كامل");
+		details.replaceChildren();
+		add(details, "p", b.company + " · تاريخ الإرجاع " + today());
 		row(
 			details,
-			(sale ? "العميل " : "المورّد ") +
-				(party?.customer_name || party?.supplier_name || masterName(vault.state, b.party)),
-			"الفاتورة " + (q.invoice || "المحلية " + b.source.slice(0, 8)) + " · " + q.body.date,
-			display(b.total)
+			masterName(vault.state, b.party),
+			"الفاتورة " + (q.invoice || "المحلية " + b.operation.slice(0, 8)) + " · " + b.date,
+			"المتبقي " + display(limit.balance, b.fx?.account_currency || b.currency)
 		);
-		for (const line of b.lines) {
-			const item = items.find((i) => i.name === line.code);
-			const unit =
-				(item?.stock_uom === line.unit && item.unit) ||
-				vault.state.data.masters?.item?.units.find((u) => u.name === line.unit)?.label ||
-				vault.state.data.inventory?.items
-					.find((i) => i.name === line.code)
-					?.units.find((u) => u.unit === line.unit)?.label ||
-				line.unit;
-			row(
-				details,
-				item && !item.local && item.item_name !== item.name
-					? item.item_name + " · " + item.name
-					: masterName(vault.state, line.code),
-				line.qty + " " + unit + " × " + display(line.rate),
-				display(money(product(line.qty, line.rate, precision), precision))
-			);
+		if (b.stock) add(details, "p", (sale ? "استلام في " : "صرف من ") + b.stock.warehouse);
+		const fields = b.lines.map((line, i) => {
+			const item = items.find((r) => r.name === line.code);
+			const tracked = catalog?.items.find((r) => r.name === line.code);
+			const unit = item?.unit || tracked?.units.find((u) => u.unit === line.unit)?.label || line.unit;
+			const label = item?.item_name || masterName(vault.state, line.code);
+			const pick = b.stock?.tracking?.[line.code];
+			const left = short(limit.remaining[i]);
+			row(details, label, "متاح للإرجاع " + left + " " + unit, display(units(line.rate)));
+			if (pick)
+				add(
+					details,
+					"small",
+					trackingLabel(
+						{ ...pick, serials: pick.serials.filter((s) => !limit.used.has(s.toLowerCase())) },
+						tracked
+					)
+				);
+			if (!partial || !limit.remaining[i]) return {};
+			const qty = add(add(details, "label", "كمية الإرجاع · " + label), "input");
+			qty.inputMode = "decimal";
+			qty.maxLength = 16;
+			qty.name = "returnQty";
+			qty.value = "0";
+			let serials;
+			if (pick?.serials.length) {
+				serials = add(add(details, "label", "الأرقام التسلسلية المرتجعة"), "input");
+				serials.name = "returnSerials";
+				serials.dir = "ltr";
+			}
+			return { qty, serials };
+		});
+		const operation = crypto.randomUUID();
+		function review() {
+			const selection = partial
+				? fields.map((f) => ({
+						qty: number(f.qty?.value || "0"),
+						serials: f.serials?.value.trim()
+							? f.serials.value.split(/[,،]/).map((s) => s.trim())
+							: [],
+				  }))
+				: null;
+			candidate = null;
+			total.textContent = error.textContent = "";
+			try {
+				const body = payload(vault.state, q, today(), operation, selection);
+				const amount = tradeAmount(body);
+				total.textContent =
+					"قيمة المرتجع " +
+					display(amount) +
+					(b.fx ? " · " + display(converted(amount, b.fx), b.fx.base_currency) : "");
+				candidate = { body, selection };
+			} catch (err) {
+				error.textContent = err instanceof RangeError ? err.message : "راجع بيانات المرتجع.";
+			}
+			save.disabled = !candidate;
 		}
-		error.textContent = "";
-		candidate = b;
+		details.oninput = review;
+		review();
 		dialog.showModal();
 		title.focus();
 		dialog.scrollTop = 0;
 	}
 	save.onclick = async () => {
 		if (save.disabled || !candidate || expired()) return;
-		const body = candidate;
-		back.disabled = save.disabled = true;
+		const { body, selection } = candidate;
+		details.inert = back.disabled = save.disabled = true;
 		try {
 			await vault.commit((s) => {
-				verify(s, body);
+				const q = s.queue.find((r) => r.body.operation === body.source);
+				const fresh = payload(s, q, today(), body.operation, selection);
+				if (JSON.stringify(fresh) !== JSON.stringify(body))
+					throw new RangeError("تغيّرت بيانات الفاتورة أو المخزون. راجع المرتجع.");
 				enqueue(s, body);
 			}, true);
 		} catch (err) {
@@ -230,9 +345,8 @@ export function setupReturns({ vault, el, row, today, notice, render, sync, expi
 				err instanceof RangeError ? err.message : "تعذّر حفظ المرتجع. تحقّق من المساحة المتاحة.";
 			return;
 		} finally {
-			back.disabled = save.disabled = false;
+			details.inert = back.disabled = save.disabled = false;
 		}
-		candidate = null;
 		dialog.close();
 		render();
 		tab("history");
@@ -240,16 +354,13 @@ export function setupReturns({ vault, el, row, today, notice, render, sync, expi
 		sync();
 	};
 	function offer(q, actions) {
-		if (!available(q, vault.state, today())) return;
-		const button = add(actions, "button", "إرجاع كامل");
-		button.type = "button";
-		button.onclick = () => {
-			try {
-				preview(q);
-			} catch (err) {
-				notice(err instanceof RangeError ? err.message : "راجع الفاتورة قبل تسجيل المرتجع.");
-			}
-		};
+		const limit = available(q, vault.state, today());
+		if (!limit) return;
+		for (const partial of limit.full ? [false, true] : [true]) {
+			const button = add(actions, "button", partial ? "إرجاع جزئي" : "إرجاع كامل");
+			button.type = "button";
+			button.onclick = () => preview(q, partial);
+		}
 	}
 	return { offer };
 }

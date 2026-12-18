@@ -137,6 +137,7 @@ class TestLocalSales(ERPNextTestSuite):
 			"items",
 			"recent",
 			"books",
+			"fx",
 			"collections",
 			"payables",
 			"inventory",

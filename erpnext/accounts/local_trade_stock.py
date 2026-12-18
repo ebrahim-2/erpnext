@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, nowtime
 
-from erpnext.stock import get_warehouse_account, local_inventory
+from erpnext.stock import get_warehouse_account, local_inventory, local_tracking
 from erpnext.stock.utils import get_combine_datetime
 
 
@@ -19,6 +19,8 @@ class InvoiceStock:
 		perpetual = company.enable_perpetual_inventory
 		codes = {r["code"] for r in lines}
 		keys = {"warehouse", "before"}
+		if isinstance(stock, dict) and "tracking" in stock:
+			keys.add("tracking")
 		if perpetual and not sale:
 			keys.add("account")
 		if (
@@ -62,7 +64,7 @@ class InvoiceStock:
 				"name": ["in", sorted(codes)],
 				"is_sales_item" if sale else "is_purchase_item": 1,
 			},
-			["name", "stock_uom", "valuation_method"],
+			["name", "stock_uom", "valuation_method", "has_serial_no", "has_batch_no"],
 			for_update=True,
 			order_by="name",
 			as_dict=True,
@@ -95,6 +97,18 @@ class InvoiceStock:
 				frappe.throw(_("راجع كمية الصنف ووحدته ورصيد المستودع قبل الترحيل."))
 			self.after[code] = after
 
+		self.tracking = stock.get("tracking", {})
+		quantities = {line["code"]: Decimal(line["qty"]) for line in lines}
+		returning = all(q < 0 for q in quantities.values())
+		local_tracking.validate(
+			items,
+			self.tracking,
+			self.warehouse,
+			quantities,
+			company.name,
+			inward=(sale == returning),
+			returning=returning,
+		)
 		self.time = nowtime()
 		if frappe.db.get_value(
 			"Stock Ledger Entry",
@@ -107,6 +121,10 @@ class InvoiceStock:
 			for_update=True,
 		):
 			frappe.throw(_("توجد حركة مخزون أحدث. راجع ترتيب الحركات في النظام."))
+
+	def apply(self, doc):
+		"""Attach the exact serial numbers and batches selected for each tracked item."""
+		local_tracking.apply(doc, self.tracking)
 
 	def _bins(self, codes):
 		rows = frappe.db.get_values(
@@ -123,6 +141,7 @@ class InvoiceStock:
 
 	def verify(self, doc, expected):
 		"""Require one native stock row per invoice line, with its matching bin and GL."""
+		local_tracking.verify(doc, self.tracking)
 		entries = frappe.get_all(
 			"Stock Ledger Entry",
 			filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
@@ -157,12 +176,12 @@ class InvoiceStock:
 				or Decimal(str(sle.qty_after_transaction)) != self.after[code]
 				or current.get(code) != (self.after[code], Decimal(str(sle.stock_value)))
 				or self.before.get(code, (0, 0))[1] + value != Decimal(str(sle.stock_value))
-				or (self.sale and value >= 0)
+				or (self.sale and (value <= 0 if doc.is_return else value >= 0))
 				or (not self.sale and value != Decimal(str(item.base_net_amount)))
 			):
 				frappe.throw(_("لم تتطابق كمية المخزون أو قيمته مع الفاتورة."))
 			if self.sale and self.account:
 				# Native FIFO / moving-average valuation determines the cost, never the selling price.
-				cost = local_inventory._precise(-value, precision)
-				expected[(item.expense_account, "", True)] += cost
-				expected[(self.account, "", False)] += cost
+				cost = local_inventory._precise(abs(value), precision)
+				expected[(item.expense_account, "", not doc.is_return)] += cost
+				expected[(self.account, "", bool(doc.is_return))] += cost

@@ -78,7 +78,11 @@ export async function restorePending(vault, file, passphrase) {
 		const existing = new Map(queue.map(({ body }) => [body.operation, body]));
 		for (const body of pending) {
 			if (body.actor !== data.user || body.company !== data.company) throw new Error("identity");
-			if (body.task && body.task !== "cash_count" && body.currency !== data.currency)
+			if (
+				body.task &&
+				body.task !== "cash_count" &&
+				(body.fx?.base_currency || body.currency) !== data.currency
+			)
 				throw new Error("identity");
 			if (body.task === "return") validateReturn(body, data.books?.precision);
 			resolveMasterRefs({ data, queue }, body);
@@ -88,7 +92,10 @@ export async function restorePending(vault, file, passphrase) {
 				continue;
 			}
 			if (body.kind) {
-				if (!data.books?.can_read_ledger || body.currency !== data.currency)
+				if (
+					!data.books?.can_read_ledger ||
+					(body.fx?.base_currency || body.currency) !== data.currency
+				)
 					throw new Error("identity");
 				validate(body, data.books.precision);
 			}

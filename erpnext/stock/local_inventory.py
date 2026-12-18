@@ -10,6 +10,7 @@ from frappe.model.workflow import get_workflow_name
 from frappe.utils import flt, getdate, nowtime, today
 
 from erpnext.selling.local_sales import _check_receipt, _company, _reserve, finish_posting
+from erpnext.stock import local_tracking
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.utils import get_combine_datetime, get_or_make_bin
 
@@ -21,8 +22,6 @@ ITEM_FILTERS = {
 	"is_customer_provided_item": 0,
 	"is_fixed_asset": 0,
 	"has_variants": 0,
-	"has_serial_no": 0,
-	"has_batch_no": 0,
 }
 
 
@@ -106,7 +105,7 @@ def snapshot(company):
 	items = frappe.get_list(
 		"Item",
 		filters=ITEM_FILTERS,
-		fields=["name", "item_name", "stock_uom", "valuation_method"],
+		fields=["name", "item_name", "stock_uom", "valuation_method", "has_serial_no", "has_batch_no"],
 		order_by="modified desc, name",
 		limit=2001,
 	)
@@ -122,6 +121,7 @@ def snapshot(company):
 	# Local arithmetic uses integer millionths. Never silently truncate higher-precision balances.
 	if precision > 6:
 		return None
+	visible, limited = local_tracking.catalog(visible, company, warehouses, precision)
 	balances = []
 	if visible and warehouses:
 		balances = [
@@ -149,7 +149,7 @@ def snapshot(company):
 		"precision": precision,
 		"can_move": _can_post(ENTRY),
 		"can_count": _can_post(COUNT),
-		"limited": len(items) > 2000,
+		"limited": limited or len(items) > 2000,
 	}
 
 
@@ -196,7 +196,7 @@ def _validate_item(data, company):
 		or _precise(stock_qty, precision) != stock_qty
 	):
 		frappe.throw(_("الكمية لا تناسب دقة وحدة القياس."))
-	return stock_qty
+	return stock_qty, item
 
 
 def _locked_balances(item, warehouses):
@@ -325,9 +325,22 @@ def record(payload: dict):
 		or (doctype == COUNT and data.date != today())
 	):
 		frappe.throw(_("راجع تاريخ الحركة وعملة الشركة. يجب تسجيل الجرد في اليوم نفسه."))
-	qty = _validate_item(data, company)
+	qty, item = _validate_item(data, company)
 	after, rate = _movement(data, qty)
+	tracking = {data.item: data.tracking} if "tracking" in data else {}
+	if (item.has_serial_no or item.has_batch_no) and (data.unit != item.stock_uom or data.action == "count"):
+		frappe.throw(_("استخدم وحدة المخزون لهذه الحركة. جرد الأصناف المتتبعة متاح في النظام عند الاتصال."))
+	local_tracking.validate(
+		[item],
+		tracking,
+		data.warehouse,
+		{data.item: qty},
+		company.name,
+		inward=data.action == "receipt",
+		issue=data.action == "issue",
+	)
 	doc = _voucher(data, company, rate)
+	local_tracking.apply(doc, tracking)
 	# A backdated movement cannot safely cross another posting, even when the net
 	# physical quantity is unchanged. Do not trigger automatic revaluation of later stock.
 	if frappe.db.get_value(
@@ -349,6 +362,7 @@ def record(payload: dict):
 	if get_workflow_name(doctype, doc):
 		frappe.throw(_("تحتاج هذه الحركة إلى موافقة في النظام."))
 	doc.submit()
+	local_tracking.verify(doc, tracking)
 	row = doc.items[0]
 	if (
 		len(doc.items) != 1

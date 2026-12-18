@@ -1,7 +1,7 @@
 # License: GNU General Public License v3. See license.txt
-"""Full credit and debit notes for unpaid local credit invoices."""
+"""Linked credit/debit notes for all or part of a local invoice."""
 
-from collections import defaultdict
+import re
 from decimal import Decimal
 
 import frappe
@@ -9,10 +9,13 @@ from frappe import _
 from frappe.model.workflow import get_workflow_name
 from frappe.utils import getdate, nowtime
 
-from erpnext.accounts import local_trade
+from erpnext.accounts import local_fx, local_trade
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
+from erpnext.accounts.local_trade_stock import InvoiceStock
+from erpnext.accounts.utils import get_currency_precision
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields, make_return_doc
 from erpnext.selling import local_sales
+from erpnext.stock.local_inventory import _precise
 
 
 def _original(data, company, doctype):
@@ -26,148 +29,261 @@ def _original(data, company, doctype):
 	if (
 		doc.docstatus != 1
 		or doc.is_return
-		or doc.update_stock
+		or bool(doc.update_stock) != ("stock" in data)
 		or doc.get("is_pos")
 		or doc.get("is_paid")
 		or doc.get("paid_amount")
 		or company.is_group
-		or company.default_currency != data.currency
 		or getdate(doc.posting_date) > getdate(data.date)
-		or Decimal(str(doc.outstanding_amount)) != total
+		or doc.outstanding_amount <= 0
 		or get_workflow_name(doctype, doc)
-		or frappe.db.exists(doctype, {"return_against": doc.name, "is_return": 1, "docstatus": 1})
+		or len(doc.items) != len(data.lines)
 	):
-		frappe.throw(_("راجع الفاتورة. يلزم أن تكون معتمدة وغير مسددة ودون مرتجعات سابقة."))
+		frappe.throw(_("راجع الفاتورة ورصيدها وحركة المخزون قبل الإرجاع."))
 	frappe.get_doc("Customer" if sale else "Supplier", data.party).check_permission("read")
-	frappe.get_doc("Account", data.control).check_permission("read")
-	local_trade._validate_lines(data.lines, company, sale, total)
-	local_trade._validate_invoice(
-		doc, company.name, sale, data.party, data.control, data.lines, total, data.currency, doc.posting_date
-	)
-	local_trade._verify_ledger(doc, sale, data.control, data.party, data.lines, total)
+	account = frappe.get_doc("Account", data.control)
+	account.check_permission("read")
+	if account.company != company.name or account.disabled or account.is_group:
+		frappe.throw(_("راجع حساب الطرف وعملته."))
+	local_trade._validate_lines(data.lines, company, sale, total, update_stock=bool(doc.update_stock))
+	local_fx.validate(company, data.currency, account.account_currency, total, data.lines, data.fx)
 	return doc
 
 
-def _validate_note(note, source, data):
+def _remaining(source):
+	# Lock all submitted notes for this already-authorized invoice, including those
+	# posted by another cashier. Do not rely on the device's last known quantities.
+	remaining = {r.name: Decimal(str(r.qty)) for r in source.items}
+	notes = frappe.db.get_values(
+		source.doctype,
+		{"return_against": source.name, "docstatus": 1, "is_return": 1},
+		"name",
+		for_update=True,
+		pluck=True,
+	)
+	if notes:
+		reference = get_return_against_item_fields(source.doctype)
+		for name, qty, factor in frappe.db.get_values(
+			source.doctype + " Item",
+			{"parent": ["in", notes]},
+			[reference, "qty", "conversion_factor"],
+			for_update=True,
+		):
+			if name not in remaining or qty >= 0 or not factor:
+				frappe.throw(_("راجع المرتجعات السابقة في النظام."))
+			remaining[name] += Decimal(str(qty)) * Decimal(str(factor))
+	return remaining
+
+
+def _selection(source, data):
+	quantities = data.get("quantities", [r["qty"] for r in data.lines])
+	if not isinstance(quantities, list) or len(quantities) != len(source.items):
+		frappe.throw(_("حدّد الكمية المرتجعة لكل صنف."))
+	remaining = _remaining(source)
+	selected = {}
+	total = Decimal(0)
+	precision = get_currency_precision()
+	for item, line, raw in zip(source.items, data.lines, quantities, strict=True):
+		if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,6})?", raw):
+			frappe.throw(_("راجع الكمية المرتجعة."))
+		qty = Decimal(raw)
+		if not qty:
+			continue
+		amount = qty * Decimal(line["rate"])
+		base = amount * Decimal(str(source.conversion_rate))
+		if (
+			qty > remaining[item.name]
+			or _precise(qty, item.precision("qty")) != qty
+			or round(amount, precision) != amount
+			or round(base, precision) != base
+		):
+			frappe.throw(_("راجع الكمية المتبقية ودقة مبلغ المرتجع."))
+		selected[item.name] = qty
+		total += amount
+	base_total = total * Decimal(str(source.conversion_rate))
+	credit = total if source.party_account_currency == source.currency else base_total
+	if not total or credit > Decimal(str(source.outstanding_amount)):
+		frappe.throw(_("أدخل كمية للمرتجع دون تجاوز الرصيد المتبقي على الفاتورة."))
+	return selected, total, base_total, credit
+
+
+def _inventory(data, company, source, selected):
+	if not source.update_stock:
+		return None
+	if not isinstance(data.stock, dict):
+		frappe.throw(_("راجع المستودع وأرصدة الأصناف المرتجعة."))
+	stock = data.stock.copy()
+	if company.enable_perpetual_inventory and data.trade == "purchase":
+		stock.setdefault("account", source.items[0].expense_account)
+	# Negative quantities invert the original flow: a sales return receives
+	# stock, a purchase return issues it. Lock only bins affected by this note.
+	signed = [
+		{**line, "qty": str(-selected[row.name])}
+		for row, line in zip(source.items, data.lines, strict=True)
+		if row.name in selected
+	]
+	return InvoiceStock(company, data.trade == "sale", signed, data.date, stock)
+
+
+class _SourceStock:
+	"""Validate the original voucher's historical SLEs without comparing them to current bins."""
+
+	def __init__(self, inventory):
+		self.warehouse = inventory.warehouse
+		self.account = inventory.account
+		self.sale = inventory.sale
+
+	def verify(self, source, expected):
+		rows = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_type": source.doctype, "voucher_no": source.name, "is_cancelled": 0},
+			fields=["voucher_detail_no", "warehouse", "item_code", "actual_qty", "stock_value_difference"],
+		)
+		by_detail = {row.voucher_detail_no: row for row in rows}
+		precision = frappe.get_precision("GL Entry", "debit_in_account_currency")
+		for item in source.items:
+			row = by_detail.get(item.name)
+			if (
+				len(rows) != len(source.items)
+				or not row
+				or row.warehouse != self.warehouse
+				or row.item_code != item.item_code
+				or row.actual_qty != (-item.qty if self.sale else item.qty)
+				or (self.sale and row.stock_value_difference >= 0)
+				or (not self.sale and row.stock_value_difference != item.base_net_amount)
+			):
+				frappe.throw(_("راجع حركات المخزون للفاتورة الأصلية."))
+			if self.sale and self.account:
+				cost = _precise(-row.stock_value_difference, precision)
+				expected[(item.expense_account, "", True)] += cost
+				expected[(self.account, "", False)] += cost
+
+
+def _make_note(source, selected, data, inventory):
+	note = make_return_doc(source.doctype, source.name)
+	note.update(
+		{
+			"posting_date": data.date,
+			"posting_time": inventory.time if inventory else nowtime(),
+			"set_posting_time": 1,
+			"update_stock": source.update_stock,
+			"update_outstanding_for_self": 0,
+			"payment_schedule": [],
+			"payment_terms_template": None,
+		}
+	)
+	reference = get_return_against_item_fields(source.doctype)
+	for row in list(note.items):
+		qty = selected.get(row.get(reference))
+		if not qty:
+			note.remove(row)
+			continue
+		if qty > -Decimal(str(row.qty)):
+			frappe.throw(_("تجاوزت الكمية المرتجعة الكمية المتبقية."))
+		row.qty = row.stock_qty = -float(qty)
+		if data.trade == "purchase":
+			row.received_qty = row.qty
+		if inventory:
+			row.warehouse = inventory.warehouse
+	if inventory:
+		inventory.apply(note)
+	# Native outstanding validation runs before recalculation on insert. The
+	# mapper's full total can otherwise turn a partial note into an unapplied one.
+	note.calculate_taxes_and_totals()
+	return note
+
+
+def _validate_note(note, source, data, selected, total, base_total):
 	sale = data.trade == "sale"
 	if (
 		not note.is_return
 		or note.return_against != source.name
 		or note.update_outstanding_for_self
-		or note.update_stock
+		or note.update_stock != source.update_stock
 		or note.company != source.company
 		or note.get("customer" if sale else "supplier") != data.party
 		or note.get("debit_to" if sale else "credit_to") != data.control
 		or note.currency != source.currency
-		or note.party_account_currency != source.currency
-		or note.conversion_rate != 1
+		or note.party_account_currency != source.party_account_currency
+		or note.conversion_rate != source.conversion_rate
 		or getdate(note.posting_date) != getdate(data.date)
 		or note.taxes
 		or note.rounding_adjustment
 		or note.discount_amount
-		or note.grand_total != -source.grand_total
-		or note.base_grand_total != -source.base_grand_total
-		or len(note.items) != len(source.items)
+		or Decimal(str(note.grand_total)) != -total
+		or Decimal(str(note.base_grand_total)) != -base_total
+		or len(note.items) != len(selected)
 	):
-		frappe.throw(_("لا يطابق المرتجع كامل الفاتورة الأصلية."))
+		frappe.throw(_("لا يطابق المرتجع الأصناف والمبالغ المحدّدة."))
 	reference = get_return_against_item_fields(source.doctype)
-	for row, item in zip(note.items, source.items, strict=True):
+	dimensions = ["cost_center", "project", *get_accounting_dimensions()]
+	originals = [item for item in source.items if item.name in selected]
+	for row, item in zip(note.items, originals, strict=True):
+		qty = selected[item.name]
 		if (
 			row.get(reference) != item.name
 			or row.item_code != item.item_code
 			or row.uom != item.uom
 			or row.conversion_factor != 1
-			or row.qty != -item.qty
+			or Decimal(str(row.qty)) != -qty
 			or row.rate != item.rate
-			or row.net_amount != -item.net_amount
+			or Decimal(str(row.net_amount)) != -qty * Decimal(str(item.rate))
+			or row.expense_account != item.expense_account
+			or (sale and row.income_account != item.income_account)
+			or (source.update_stock and row.warehouse != item.warehouse)
+			or any((row.get(k) or "") != (item.get(k) or "") for k in dimensions)
 		):
 			frappe.throw(_("راجع كميات المرتجع وأسعاره ووحداته."))
 
 
-def _verify_reversal(source, note):
-	# Read all entries of these two authorized documents, including rows hidden by report filters.
-	dimensions = [
-		"account",
-		"party_type",
-		"party",
-		"cost_center",
-		"project",
-		"finance_book",
-		*get_accounting_dimensions(),
-	]
+def _verify_allocation(source, note, data, credit, remaining):
+	# Check the actual link and both balances, not only the note's grand total.
 	entries = frappe.get_all(
-		"GL Entry",
-		filters={
-			"voucher_type": source.doctype,
-			"voucher_no": ["in", [source.name, note.name]],
-			"is_cancelled": 0,
-		},
+		"Payment Ledger Entry",
+		filters={"voucher_type": note.doctype, "voucher_no": note.name, "delinked": 0},
 		fields=[
-			*dimensions,
-			"voucher_no",
-			"company",
-			"posting_date",
-			"account_currency",
-			"debit",
-			"credit",
-			"debit_in_account_currency",
-			"credit_in_account_currency",
+			"against_voucher_type",
+			"against_voucher_no",
+			"account",
+			"party",
+			"amount_in_account_currency",
 		],
 	)
-	net = defaultdict(Decimal)
-	for row in entries:
-		doc = note if row.voucher_no == note.name else source
-		if (
-			row.company != doc.company
-			or row.account_currency != doc.currency
-			or getdate(row.posting_date) != getdate(doc.posting_date)
-			or row.debit != row.debit_in_account_currency
-			or row.credit != row.credit_in_account_currency
-			or bool(row.debit) == bool(row.credit)
-			or row.debit < 0
-			or row.credit < 0
-		):
-			frappe.throw(_("راجع مبالغ المرتجع وتاريخ الترحيل والعملة."))
-		key = tuple(row.get(field) or "" for field in dimensions)
-		# Match debits to credits separately so additional, offsetting postings cannot slip through.
-		net[(key, bool(row.debit) == (doc is source))] += Decimal(str(row.debit)) - Decimal(str(row.credit))
 	if (
-		note.docstatus != 1
-		or note.outstanding_amount
-		or source.outstanding_amount
-		or not net
-		or any(net.values())
-		or not frappe.db.exists(
-			"Payment Ledger Entry",
-			{
-				"voucher_type": note.doctype,
-				"voucher_no": note.name,
-				"against_voucher_type": source.doctype,
-				"against_voucher_no": source.name,
-				"delinked": 0,
-			},
+		Decimal(str(source.outstanding_amount)) != remaining
+		or any(
+			r.against_voucher_type != source.doctype
+			or r.against_voucher_no != source.name
+			or r.account != data.control
+			or r.party != data.party
+			for r in entries
 		)
+		or sum(Decimal(str(r.amount_in_account_currency)) for r in entries) != -credit
 	):
-		frappe.throw(_("لم تُسوَّ الفاتورة الأصلية بالكامل. راجع قيود المرتجع."))
+		frappe.throw(_("لم يُخصم مبلغ المرتجع من رصيد الفاتورة الأصلية."))
 
 
 @frappe.whitelist(methods=["POST"])
 def record(payload: dict):
-	"""Use a new linked voucher, preserving the submitted original and the actor's replay key."""
+	"""Submit one linked note and verify it atomically, preserving the original invoice."""
 	data = frappe._dict(payload)
-	if data.task != "return" or not all(
-		isinstance(data.get(k), str) and data[k]
-		for k in (
-			"actor",
-			"operation",
-			"date",
-			"currency",
-			"company",
-			"source",
-			"trade",
-			"total",
-			"party",
-			"control",
+	if (
+		data.task != "return"
+		or not isinstance(data.lines, list)
+		or not all(
+			isinstance(data.get(k), str) and data[k]
+			for k in (
+				"actor",
+				"operation",
+				"date",
+				"currency",
+				"company",
+				"source",
+				"trade",
+				"total",
+				"party",
+				"control",
+			)
 		)
 	):
 		frappe.throw(_("راجع بيانات المرتجع."))
@@ -178,27 +294,58 @@ def record(payload: dict):
 		return previous
 	for permission in ("create", "submit"):
 		frappe.has_permission(doctype, permission, throw=True)
+	sale = data.trade == "sale"
 	source = _original(data, company, doctype)
-	local_sales._reserve(key, digest)
-	note = make_return_doc(doctype, source.name)
-	note.update(
-		{
-			"posting_date": data.date,
-			"posting_time": nowtime(),
-			"set_posting_time": 1,
-			"update_stock": 0,
-			"update_outstanding_for_self": 0,
-		}
+	selected, total, base_total, credit = _selection(source, data)
+	inventory = _inventory(data, company, source, selected)
+	original_lines = data.lines
+	if inventory and inventory.account and not sale:
+		original_lines = [{**line, "account": inventory.account} for line in original_lines]
+	outstanding = Decimal(str(source.outstanding_amount))
+	local_trade._validate_invoice(
+		source,
+		company.name,
+		sale,
+		data.party,
+		data.control,
+		original_lines,
+		Decimal(data.total),
+		data.currency,
+		source.posting_date,
+		inventory,
+		data.fx,
 	)
+	local_trade._verify_ledger(
+		source,
+		sale,
+		data.control,
+		data.party,
+		original_lines,
+		Decimal(data.total),
+		_SourceStock(inventory) if inventory else None,
+		data.fx,
+		expected_outstanding=outstanding,
+	)
+	lines = [
+		{**line, "qty": str(selected[row.name])}
+		for row, line in zip(source.items, original_lines, strict=True)
+		if row.name in selected
+	]
+	fx = {**data.fx, "base_total": format(base_total, "f")} if data.fx else None
+	local_sales._reserve(key, digest)
+	note = _make_note(source, selected, data, inventory)
 	note.insert()
 	note.check_permission("read")
 	note.check_permission("submit")
 	if get_workflow_name(doctype, note):
 		frappe.throw(_("يحتاج هذا المرتجع إلى موافقة داخل النظام."))
-	_validate_note(note, source, data)
+	_validate_note(note, source, data, selected, total, base_total)
 	note.submit()
 	note.reload()
 	source.reload()
-	_validate_note(note, source, data)
-	_verify_reversal(source, note)
+	_validate_note(note, source, data, selected, total, base_total)
+	local_trade._verify_ledger(
+		note, sale, data.control, data.party, lines, total, inventory, fx, expected_outstanding=Decimal(0)
+	)
+	_verify_allocation(source, note, data, credit, outstanding - credit)
 	return local_sales.finish_posting(key, doctype, note.name, data.operation, company.name, action="reverse")

@@ -11,6 +11,7 @@ from frappe.model.workflow import get_workflow_name
 from frappe.utils import getdate, today
 
 import erpnext
+from erpnext.accounts import local_fx
 from erpnext.accounts.default_accounts import (
 	COST_OF_GOODS_SOLD,
 	STOCK_RECEIVED_BUT_NOT_BILLED,
@@ -108,7 +109,10 @@ def _validate_lines(lines, company, sale, total, *, update_stock=False):
 			frappe.throw(_("راجع حساب الصنف في الفاتورة."))
 
 
-def _validate_invoice(doc, company, sale, party, control, lines, total, currency, date, inventory=None):
+def _validate_invoice(
+	doc, company, sale, party, control, lines, total, currency, date, inventory=None, fx=None
+):
+	rate = Decimal(fx["rate"]) if fx else Decimal(1)
 	account_field = "income_account" if sale else "expense_account"
 	if (
 		doc.company != company
@@ -116,15 +120,15 @@ def _validate_invoice(doc, company, sale, party, control, lines, total, currency
 		or doc.get("debit_to" if sale else "credit_to") != control
 		or getdate(doc.posting_date) != getdate(date)
 		or doc.currency != currency
-		or doc.party_account_currency != currency
-		or doc.conversion_rate != 1
+		or doc.party_account_currency != (fx["account_currency"] if fx else currency)
+		or Decimal(str(doc.conversion_rate)) != rate
 		or bool(doc.update_stock) != bool(inventory)
 		or doc.is_return
 		or doc.taxes
 		or doc.discount_amount
 		or doc.rounding_adjustment
 		or Decimal(str(doc.grand_total)) != total
-		or Decimal(str(doc.base_grand_total)) != total
+		or Decimal(str(doc.base_grand_total)) != total * rate
 		or len(doc.items) != len(lines)
 	):
 		frappe.throw(_("تغيّرت بيانات الفاتورة أو إجماليها. راجع الفاتورة في النظام."))
@@ -141,17 +145,28 @@ def _validate_invoice(doc, company, sale, party, control, lines, total, currency
 			or Decimal(str(item.qty)) != Decimal(line["qty"])
 			or Decimal(str(item.rate)) != Decimal(line["rate"])
 			or Decimal(str(item.net_amount)) != Decimal(line["qty"]) * Decimal(line["rate"])
+			or Decimal(str(item.base_net_amount)) != Decimal(line["qty"]) * Decimal(line["rate"]) * rate
 		):
 			frappe.throw(_("تغيّر سعر الصنف أو كميته أو حسابه. راجع الفاتورة في النظام."))
 
 
-def _verify_ledger(doc, sale, control, party, lines, total, inventory=None):
+def _verify_ledger(
+	doc, sale, control, party, lines, total, inventory=None, fx=None, expected_outstanding=None
+):
 	"""Compare both sides per account, allowing ERPNext to merge repeated lines."""
-	expected = defaultdict(Decimal)
-	expected[(control, party, sale)] = total
+	rate = Decimal(fx["rate"]) if fx else Decimal(1)
+	base = fx["base_currency"] if fx else doc.currency
+	control_currency = fx["account_currency"] if fx else doc.currency
+	party_total = total if control_currency == doc.currency else total * rate
+	if expected_outstanding is None:
+		expected_outstanding = party_total
+	# Positive transaction values, with the side reversed for credit/debit notes.
+	party_debit = sale != bool(doc.is_return)
+	transactions = defaultdict(Decimal)
+	transactions[(control, party, party_debit)] = total
 	for line in lines:
-		expected[(line["account"], "", not sale)] += Decimal(line["qty"]) * Decimal(line["rate"])
-
+		transactions[(line["account"], "", not party_debit)] += Decimal(line["qty"]) * Decimal(line["rate"])
+	expected = defaultdict(Decimal, {k: value * rate for k, value in transactions.items()})
 	if inventory:
 		inventory.verify(doc, expected)
 
@@ -169,17 +184,34 @@ def _verify_ledger(doc, sale, control, party, lines, total, inventory=None):
 			"debit_in_account_currency",
 			"credit_in_account_currency",
 			"account_currency",
+			"transaction_currency",
+			"transaction_exchange_rate",
+			"debit_in_transaction_currency",
+			"credit_in_transaction_currency",
 			"company",
 			"posting_date",
 		],
 	)
 	actual = defaultdict(Decimal)
+	foreign = defaultdict(Decimal)
 	for row in rows:
+		key = (row.account, row.party or "", bool(row.debit))
 		if (
 			row.company != doc.company
-			or row.account_currency != doc.currency
-			or row.debit_in_account_currency != row.debit
-			or row.credit_in_account_currency != row.credit
+			or row.account_currency != (control_currency if row.account == control else base)
+			or (
+				row.account_currency == base
+				and (
+					row.debit_in_account_currency != row.debit or row.credit_in_account_currency != row.credit
+				)
+			)
+			or (
+				row.account_currency != base
+				and (
+					row.debit_in_account_currency != row.debit_in_transaction_currency
+					or row.credit_in_account_currency != row.credit_in_transaction_currency
+				)
+			)
 			or (row.account == control and row.party_type != ("Customer" if sale else "Supplier"))
 			or getdate(row.posting_date) != getdate(doc.posting_date)
 			or bool(row.debit) == bool(row.credit)
@@ -187,8 +219,26 @@ def _verify_ledger(doc, sale, control, party, lines, total, inventory=None):
 			or row.credit < 0
 		):
 			frappe.throw(_("راجع عملة القيد وتاريخه ومبالغه."))
-		actual[(row.account, row.party or "", bool(row.debit))] += Decimal(str(row.debit or row.credit))
-	if doc.docstatus != 1 or actual != expected or Decimal(str(doc.outstanding_amount)) != total:
+		actual[key] += Decimal(str(row.debit or row.credit))
+		if fx and key in transactions:
+			if (
+				row.transaction_currency != doc.currency
+				or Decimal(str(row.transaction_exchange_rate or 0)) != rate
+				or bool(row.debit_in_transaction_currency) != bool(row.debit)
+				or bool(row.credit_in_transaction_currency) != bool(row.credit)
+				or row.debit_in_transaction_currency < 0
+				or row.credit_in_transaction_currency < 0
+			):
+				frappe.throw(_("راجع عملة الفاتورة وسعر الصرف في القيود."))
+			foreign[key] += Decimal(
+				str(row.debit_in_transaction_currency or row.credit_in_transaction_currency)
+			)
+	if (
+		doc.docstatus != 1
+		or actual != expected
+		or (fx and foreign != transactions)
+		or Decimal(str(doc.outstanding_amount)) != expected_outstanding
+	):
 		frappe.throw(_("القيود المحاسبية لا تطابق الفاتورة المحفوظة على الجهاز."))
 
 
@@ -205,6 +255,7 @@ def post(
 	control: str,
 	total: str,
 	stock: dict | None = None,
+	fx: dict | None = None,
 ):
 	"""Submit and acknowledge atomically. A failed comparison aborts the entire request."""
 	org = _authorize(actor, company, kind, date)
@@ -212,6 +263,8 @@ def post(
 	payload = ["trade.post", company, date, currency, kind, party, lines, control, total]
 	if stock is not None:
 		payload.append(stock)
+	if fx is not None:
+		payload.extend(["fx", fx])
 	key, digest, previous = local_sales._check_receipt(actor, operation, doctype, payload)
 	if previous:
 		return previous
@@ -226,13 +279,12 @@ def post(
 	account.check_permission("read")
 	if (
 		org.is_group
-		or org.default_currency != currency
 		or counterparty.disabled
-		or counterparty.default_currency not in (None, "", currency)
+		or counterparty.default_currency not in (None, "", currency, org.default_currency)
 		or account.company != company
 		or account.disabled
 		or account.is_group
-		or account.account_currency != currency
+		or account.freeze_account == "Yes"
 		or account.account_type != ("Receivable" if sale else "Payable")
 		or control != get_party_account(party_type, party, company)
 	):
@@ -240,6 +292,7 @@ def post(
 
 	value = _positive(total)
 	_validate_lines(lines, org, sale, value, update_stock=stock is not None)
+	rate = local_fx.validate(org, currency, account.account_currency, value, lines, fx)
 	inventory = InvoiceStock(org, sale, lines, date, stock) if stock is not None else None
 	if inventory and inventory.account and not sale:
 		# A perpetual purchase with Update Stock debits the warehouse asset directly.
@@ -250,13 +303,13 @@ def post(
 		{
 			"company": company,
 			"currency": currency,
-			"conversion_rate": 1,
+			"conversion_rate": float(rate),
 			"posting_date": date,
 			"set_posting_time": 1,
 			"update_stock": int(bool(inventory)),
 			"customer" if sale else "supplier": party,
 			"debit_to" if sale else "credit_to": control,
-			"party_account_currency": currency,
+			"party_account_currency": account.account_currency,
 			"items": [
 				{
 					"item_code": row["code"],
@@ -271,21 +324,26 @@ def post(
 			],
 		}
 	)
+	if fx:
+		# Keep explicit transaction and base values, including minor units.
+		doc.disable_rounded_total = 1
 	if inventory:
 		doc.posting_time = inventory.time
 		for row in doc.items:
 			row.warehouse = inventory.warehouse
 	doc.set_missing_values()
+	if inventory:
+		inventory.apply(doc)
 	doc.insert()
 	doc.check_permission("read")
 	doc.check_permission("submit")
 	if get_workflow_name(doctype, doc):
 		frappe.throw(_("تتطلب هذه الفاتورة موافقة داخل النظام."))
-	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory)
+	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory, fx)
 	doc.submit()
 	doc.reload()
-	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory)
-	_verify_ledger(doc, sale, control, party, lines, value, inventory)
+	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory, fx)
+	_verify_ledger(doc, sale, control, party, lines, value, inventory, fx)
 	return local_sales.finish_posting(key, doctype, doc.name, operation, company)
 
 
@@ -310,7 +368,8 @@ def reverse(actor: str, operation: str, company: str, date: str, original: str, 
 		or get_workflow_name(doctype, doc)
 		or doc.update_stock
 		or getdate(doc.posting_date) > getdate(date)
-		or doc.outstanding_amount != doc.grand_total
+		or doc.outstanding_amount
+		!= (doc.grand_total if doc.party_account_currency == doc.currency else doc.base_grand_total)
 	):
 		frappe.throw(_("راجع الفاتورة والمدفوعات المرتبطة بها قبل الإلغاء."))
 	if is_immutable_ledger_enabled():
@@ -323,11 +382,23 @@ def reverse(actor: str, operation: str, company: str, date: str, original: str, 
 	active = frappe.get_all(
 		"GL Entry",
 		filters={"voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
-		fields=["account", "party", "debit", "credit"],
+		fields=[
+			"account",
+			"party",
+			"debit",
+			"credit",
+			"debit_in_account_currency",
+			"credit_in_account_currency",
+			"debit_in_transaction_currency",
+			"credit_in_transaction_currency",
+		],
 	)
 	net = defaultdict(Decimal)
 	for row in active:
-		net[(row.account, row.party or "")] += Decimal(str(row.debit)) - Decimal(str(row.credit))
+		for suffix in ("", "_in_account_currency", "_in_transaction_currency"):
+			net[(row.account, row.party or "", suffix)] += Decimal(str(row["debit" + suffix] or 0)) - Decimal(
+				str(row["credit" + suffix] or 0)
+			)
 	if doc.docstatus != 2 or any(net.values()):
 		frappe.throw(_("لم يكتمل عكس قيود الفاتورة."))
 	return local_sales.finish_posting(key, doctype, doc.name, operation, company, action="reverse")

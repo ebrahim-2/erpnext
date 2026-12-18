@@ -127,7 +127,7 @@ function references(body, queue, visit) {
 				b.action === type &&
 				b.actor === body.actor &&
 				b.company === body.company &&
-				b.currency === body.currency
+				b.currency === (body.fx?.base_currency || body.currency)
 		);
 		visit(parent, row, key);
 	}

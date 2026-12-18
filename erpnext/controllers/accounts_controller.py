@@ -203,10 +203,21 @@ class AccountsController(TransactionBase):
 			return
 
 		if self.get("is_return") and self.return_against and not (self.get("is_pos") or self.get("is_paid")):
-			against_voucher_outstanding = frappe.get_value(
-				self.doctype, self.return_against, "outstanding_amount"
-			)
+			fields = ["outstanding_amount"]
+			if self.doctype in ("Sales Invoice", "Purchase Invoice"):
+				fields.append("party_account_currency")
+			original = frappe.get_value(self.doctype, self.return_against, fields, as_dict=True) or {}
+			against_voucher_outstanding = original.get("outstanding_amount")
 			document_type = "Credit Note" if self.doctype == "Sales Invoice" else "Debit Note"
+			# Outstanding is in the original party account currency. On a new
+			# purchase return this non-copied field can still be unset.
+			return_amount = flt(self.rounded_total) or flt(self.grand_total)
+			if (
+				original.get("party_account_currency")
+				and original["party_account_currency"] != self.currency
+				and original["party_account_currency"] == self.company_currency
+			):
+				return_amount = flt(self.base_rounded_total) or flt(self.base_grand_total)
 
 			msg = ""
 			if self.get("update_outstanding_for_self"):
@@ -218,16 +229,14 @@ class AccountsController(TransactionBase):
 					frappe.bold(_("Update Outstanding for Self")),
 				)
 
-			elif not self.update_outstanding_for_self and (
-				abs(flt(self.rounded_total) or flt(self.grand_total)) > flt(against_voucher_outstanding)
-			):
+			elif abs(return_amount) > flt(against_voucher_outstanding):
 				self.update_outstanding_for_self = 1
 				msg = _(
 					"The outstanding amount {0} in {1} is lesser than {2}. Updating the outstanding to this invoice."
 				).format(
 					against_voucher_outstanding,
 					get_link_to_form(self.doctype, self.get("return_against")),
-					flt(abs(self.outstanding_amount)),
+					abs(return_amount),
 				)
 
 			if msg:

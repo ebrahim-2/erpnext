@@ -25,8 +25,11 @@ export function capture(form) {
 export function refill(form, fields, addRow, translate = (s) => s) {
 	let missing = false;
 	let index = 0;
+	// Older drafts predate currency selection and use the company currency.
+	const legacy = !fields.some((f) => f.name === "invoiceCurrency");
 	for (const saved of fields) {
 		let list = controls(form);
+		if (legacy && list[index]?.name === "invoiceCurrency" && saved.name === "party") index += 2;
 		if (index >= list.length || key(list[index]) !== saved.name) {
 			if (addRow && ["code", "account", "items"].includes(saved.name)) {
 				addRow();
