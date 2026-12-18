@@ -142,7 +142,16 @@ function references(body, queue, visit) {
 }
 export function resolveMasterRefs(state, body) {
 	references(body, state.queue, (parent, row, key) => {
-		if (parent?.invoice) row[key] = parent.invoice;
+		if (!parent?.invoice) return;
+		if (key === "code" && body.stock?.before && Object.hasOwn(body.stock.before, row.code)) {
+			body.stock.before = Object.fromEntries(
+				Object.entries(body.stock.before).map(([name, value]) => [
+					name === row.code ? parent.invoice : name,
+					value,
+				])
+			);
+		}
+		row[key] = parent.invoice;
 	});
 }
 export function masterDependency(body, queue) {

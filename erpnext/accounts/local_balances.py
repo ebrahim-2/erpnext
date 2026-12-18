@@ -16,6 +16,7 @@ from frappe.utils import add_days, getdate, today
 
 from erpnext.accounts import default_accounts
 from erpnext.accounts.utils import get_currency_precision, get_fiscal_year
+from erpnext.stock import get_company_stock_accounts, get_warehouse_account
 
 VOUCHERS = {
 	"journal": "Journal Entry",
@@ -172,6 +173,41 @@ def _catalog(doctype, fields, filters, limit):
 	return rows[:limit], len(rows) > limit
 
 
+def _warehouse_accounts(company, accounts):
+	"""Resolve visible warehouses just as Purchase Invoice does for update_stock."""
+	if not company.enable_perpetual_inventory or company.enable_item_wise_inventory_account:
+		return {}
+	visible = {r.name for r in accounts if r.account_type == "Stock" and r.root_type == "Asset"}
+	fields = ["company", "parent_warehouse", "account", "is_group", "disabled"]
+	if not visible or not _can_read("Warehouse", fields):
+		return {}
+
+	warehouses = frappe.get_list(
+		"Warehouse",
+		filters={"company": company.name},
+		fields=["name", *fields],
+		order_by="lft, rgt",
+		limit=0,
+	)
+	# The single-stock-account fallback must consider every account in the
+	# company to detect ambiguity, but only permitted accounts can be returned.
+	stock_accounts = get_company_stock_accounts(company.name)
+	parents = {}
+	result = {}
+	for warehouse in warehouses:
+		if not warehouse.account and warehouse.parent_warehouse and warehouse.parent_warehouse not in parents:
+			# A missing ancestor can override the default. Never guess its mapping.
+			continue
+		warehouse.account = get_warehouse_account(
+			warehouse, parents, raise_error=False, stock_accounts=stock_accounts
+		)
+		if warehouse.is_group:
+			parents[warehouse.name] = warehouse
+		elif not warehouse.disabled and warehouse.account in visible:
+			result[warehouse.name] = warehouse.account
+	return result
+
+
 def get_books(company: str):
 	doc = frappe.get_doc("Company", company)
 	doc.check_permission("read")
@@ -274,6 +310,9 @@ def get_books(company: str):
 		"accounts": accounts,
 		"defaults": {key: default(purpose) for key, purpose in DEFAULTS.items()},
 		"perpetual": bool(doc.enable_perpetual_inventory),
+		"warehouse_accounts": _warehouse_accounts(doc, accounts)
+		if permissions["purchase"] or permissions["sale"]
+		else {},
 		"stock_account": default(default_accounts.STOCK_RECEIVED_BUT_NOT_BILLED)
 		if doc.enable_perpetual_inventory
 		else "",

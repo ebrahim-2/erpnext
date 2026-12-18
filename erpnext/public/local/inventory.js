@@ -1,5 +1,5 @@
 import { translatedMasterRef } from "./masters.js";
-import { enqueue, money, units, withCurrency } from "./ledger.js";
+import { enqueue, invoiceMovements, money, units, withCurrency } from "./ledger.js";
 
 const actions = {
 	transfer: "تحويل بين مستودعين",
@@ -84,12 +84,20 @@ export function validateInventory(b) {
 }
 
 export function inventoryLabel(b, inventory) {
-	const item = inventory?.items.find((i) => i.name === b.item);
+	const first = b.stock ? b.lines[0] : b;
+	const code = b.stock ? first.code : b.item;
+	const item = inventory?.items.find((i) => i.name === code);
+	const action = b.stock
+		? b.kind === "sale"
+			? "صرف لفاتورة بيع"
+			: "استلام لفاتورة شراء"
+		: actions[b.action];
 	return [
-		actions[b.action],
-		item ? title(item) : b.item,
-		b.qty + " " + unitName(item, b.unit),
-		b.warehouse,
+		action,
+		item ? title(item) : code,
+		first.qty + " " + unitName(item, first.unit),
+		b.stock && b.lines.length > 1 && "وأصناف أخرى",
+		b.stock?.warehouse || b.warehouse,
 		b.target && "إلى " + b.target,
 		b.reason,
 	]
@@ -98,13 +106,14 @@ export function inventoryLabel(b, inventory) {
 }
 
 function movements(b) {
+	if (b.stock) return invoiceMovements(b);
 	const qty = quantity(b),
 		before = units(b.before);
 	const after = b.action === "count" ? qty : b.action === "receipt" ? before + qty : before - qty;
-	const rows = [{ warehouse: b.warehouse, before, after }];
+	const rows = [{ item: b.item, warehouse: b.warehouse, before, after }];
 	if (b.action === "transfer") {
 		const target = units(b.target_before);
-		rows.push({ warehouse: b.target, before: target, after: target + qty });
+		rows.push({ item: b.item, warehouse: b.target, before: target, after: target + qty });
 	}
 	return rows;
 }
@@ -120,19 +129,19 @@ function projection({ data, queue }) {
 	}
 	const get = (item, warehouse) => result.get(key(item, warehouse)) || { confirmed: 0n, qty: 0n };
 	for (const q of queue) {
-		if (q.body.task !== "inventory" || q.included || q.resolved) continue;
+		if ((!q.body.stock && q.body.task !== "inventory") || q.included || q.resolved) continue;
 		const rows = movements(q.body);
 		const conflict =
 			q.review ||
 			q.blocked ||
 			rows.some((r) => {
-				const current = get(q.body.item, r.warehouse);
+				const current = get(r.item, r.warehouse);
 				return current.conflict || current.qty !== r.before;
 			});
 		for (const r of rows) {
-			const current = get(q.body.item, r.warehouse);
+			const current = get(r.item, r.warehouse);
 			result.set(
-				key(q.body.item, r.warehouse),
+				key(r.item, r.warehouse),
 				conflict ? { ...current, conflict } : { ...current, qty: r.after, pending: true }
 			);
 		}
@@ -165,6 +174,73 @@ export function stockCatalog({ data, queue }) {
 		});
 	}
 	return added.length ? { ...stock, items: [...added, ...stock.items] } : stock;
+}
+
+// Capture the reviewed bin quantities in the same transaction as the invoice.
+// A receipt, transfer or earlier invoice on this device is already reflected here.
+export function invoiceStock(state, kind, warehouse, lines) {
+	const catalog = stockCatalog(state);
+	const books = state.data.books;
+	check(
+		["sale", "purchase"].includes(kind) &&
+			books?.can_read_ledger &&
+			books.permissions[kind] &&
+			catalog?.can_move,
+		"تحقّق من صلاحيات الفاتورة وحركات المخزون."
+	);
+	check(catalog.warehouses.includes(warehouse), "اختر مستودعًا متاحًا.");
+	check(Array.isArray(lines) && lines.length > 0 && lines.length <= 100, "راجع أصناف الفاتورة.");
+	check(
+		Number.isInteger(catalog.precision) && catalog.precision >= 0 && catalog.precision <= 6,
+		"دقّة المخزون غير متاحة على هذا الجهاز."
+	);
+	const get = projection(state);
+	const items = new Map(catalog.items.map((r) => [r.name, r]));
+	const step = 10n ** BigInt(6 - catalog.precision);
+	const before = new Map();
+	for (const { code, unit, qty } of lines) {
+		const item = items.get(code);
+		const base = item?.units.find((r) => r.unit === item.stock_uom);
+		check(
+			base && unit === item.stock_uom && units(base.factor) === scale,
+			"اختر صنفًا متاحًا في المخزون وأدخل الكمية بوحدة المخزون."
+		);
+		check(!before.has(code), "أدخل كل صنف مرة واحدة في الفاتورة.");
+		check(
+			typeof qty === "string" &&
+				decimal.test(qty) &&
+				units(qty) > 0n &&
+				units(qty) % step === 0n &&
+				(!base.whole || units(qty) % scale === 0n),
+			"راجع الكمية ودقّة وحدة المخزون للصنف " + title(item)
+		);
+		const current = get(code, warehouse);
+		check(!current.conflict, "راجع حركات المخزون المعلّقة للصنف " + title(item));
+		before.set(code, format(current.qty));
+	}
+	const stock = { warehouse, before: Object.fromEntries(before) };
+	if (books.perpetual) {
+		const accounts = books.warehouse_accounts;
+		check(
+			accounts && Object.hasOwn(accounts, warehouse) && accounts[warehouse],
+			"راجع حساب المخزون المرتبط بهذا المستودع ثم زامن البيانات."
+		);
+		if (kind === "purchase") stock.account = accounts[warehouse];
+	}
+	invoiceMovements({ stock, kind, lines });
+	return stock;
+}
+
+export function verifyInvoiceStock(state, b) {
+	if (!Object.hasOwn(b, "stock")) return;
+	const rows = invoiceMovements(b);
+	const expected = invoiceStock(state, b.kind, b.stock.warehouse, b.lines);
+	check(
+		expected.account === b.stock.account &&
+			(!expected.account || b.lines.every((l) => l.account === state.data.books.defaults.expense)) &&
+			rows.every((r) => units(expected.before[r.item]) === r.before),
+		"تغيّر رصيد المخزون أو حساب المستودع. راجع الفاتورة من جديد."
+	);
 }
 
 function allowed(stock) {
@@ -453,7 +529,7 @@ export function setupInventory({
 		} else review.hidden = action.disabled || !action.value;
 		recent.replaceChildren();
 		const history = vault.state.queue
-			.filter((q) => q.body.task === "inventory")
+			.filter((q) => q.body.task === "inventory" || q.body.stock)
 			.slice(-5)
 			.reverse();
 		if (history.length) add(recent, "h2", "آخر الحركات على هذا الجهاز");

@@ -1,6 +1,8 @@
+import { invoiceStock, verifyInvoiceStock } from "./inventory.js";
 import { capture, refill } from "./recovery.js";
 import { masterDirectory, masterName, translatedMasterRef } from "./masters.js";
 import {
+	setDependencies,
 	enqueue,
 	active,
 	entries,
@@ -279,6 +281,15 @@ export function setupPosting({
 			sale ? defaults.receivable : defaults.payable
 		);
 		const items = sale ? directory().items : directory().buy_items;
+		const stockData = vault.state.data.inventory;
+		const warehouses = stockData?.can_move
+			? stockData.warehouses.filter(
+					(w) =>
+						!books().perpetual || ((sale || defaults.expense) && books().warehouse_accounts?.[w])
+			  )
+			: [];
+		let warehouse;
+		const selectedWarehouse = () => warehouse?.value || "";
 		const rows = add(panel, "div");
 		function append() {
 			if (rows.children.length >= 100) return;
@@ -302,15 +313,20 @@ export function setupPosting({
 			);
 			const stock = add(line, "small");
 			let current, stocked;
+			line.updateAccount = () => {
+				stocked = !sale && books().perpetual && current?.is_stock_item;
+				account.disabled = account.parentNode.hidden = Boolean(stocked);
+				stock.textContent = stocked
+					? selectedWarehouse()
+						? books().warehouse_accounts[selectedWarehouse()]
+						: books().stock_account || "راجع حساب المخزون المستلم غير المفوتر."
+					: "";
+			};
 			item.onchange = () => {
 				current = items.find((r) => r.name === item.value);
 				unit.textContent = current?.unit || current?.stock_uom || "";
 				rate.value = sale && current?.reference != null ? String(current.reference) : "";
-				stocked = !sale && books().perpetual && current?.is_stock_item;
-				account.disabled = account.parentNode.hidden = Boolean(stocked);
-				stock.textContent = stocked
-					? books().stock_account || "راجع حساب المخزون المستلم غير المفوتر."
-					: "";
+				line.updateAccount();
 				estimate();
 			};
 			line.read = () => ({
@@ -318,7 +334,11 @@ export function setupPosting({
 				qty: number(qty.value),
 				unit: current?.stock_uom,
 				rate: number(rate.value),
-				account: stocked ? books().stock_account : account.value,
+				account: stocked
+					? selectedWarehouse()
+						? defaults.expense
+						: books().stock_account
+					: account.value,
 			});
 			button(line, "حذف الصنف", () => {
 				if (rows.children.length > 1) {
@@ -329,18 +349,49 @@ export function setupPosting({
 		}
 		append();
 		button(panel, "إضافة صنف", append).dataset.addRow = "1";
+		{
+			warehouse = field(
+				panel,
+				sale ? "صرف البضاعة من" : "استلام البضاعة في",
+				"invoiceWarehouse",
+				warehouses.map((name) => ({ name }))
+			);
+			warehouse.required = false;
+			warehouse.parentNode.hidden = !warehouses.length;
+			warehouse.options[0].text = "دون تحديث المخزون";
+			warehouse.onchange = () => {
+				if (warehouse.selectedIndex < 0) warehouse.parentNode.hidden = false;
+				for (const line of rows.children) line.updateAccount();
+				estimate();
+			};
+		}
 		add(
 			panel,
 			"p",
-			"فاتورة آجلة دون حركة مخزون. أدخل السعر النهائي للوحدة دون خصومات أو ضرائب إضافية. إذا كانت مطلوبة فاستخدم الفاتورة الكاملة في النظام."
+			"فاتورة آجلة بالسعر النهائي دون ضرائب أو خصومات إضافية. " +
+				(warehouses.length
+					? "اختر المستودع لتحديث المخزون بالفاتورة نفسها. لا تسجّل الحركة مرة أخرى."
+					: "لا تُحدّث هذه الفاتورة المخزون.")
 		);
 		return () => {
+			if (warehouse.selectedIndex < 0)
+				throw new RangeError("لم يعد المستودع متاحًا. اختر مستودعًا آخر أو اختر عدم تحديث المخزون.");
 			const lines = Array.from(rows.children, (r) => r.read());
 			const sum = lines.reduce((v, r) => v + product(r.qty, r.rate, books().precision), 0n);
 			return {
 				party: party.value,
 				control: control.value,
 				lines,
+				...(selectedWarehouse()
+					? {
+							stock: invoiceStock(
+								vault.state,
+								sale ? "sale" : "purchase",
+								selectedWarehouse(),
+								lines
+							),
+					  }
+					: {}),
 				total: money(sum, books().precision),
 			};
 		};
@@ -450,6 +501,7 @@ export function setupPosting({
 		)
 			throw new RangeError("راجع الصلاحية وتاريخ الترحيل والفترة المحاسبية.");
 		const total = validate(b, info.precision);
+		if (b.stock) verifyInvoiceStock(vault.state, b);
 		const changes = new Map();
 		function accumulate(line) {
 			changes.set(
@@ -497,6 +549,23 @@ export function setupPosting({
 				masterName(vault.state, r.party),
 				units(r.debit) > 0n ? "مدين " + r.debit : "دائن " + r.credit
 			);
+		if (b.stock) {
+			add(out, "strong", (b.kind === "sale" ? "صرف من " : "استلام في ") + b.stock.warehouse);
+			for (const l of b.lines) {
+				const before = units(b.stock.before[l.code]);
+				const after = before + (b.kind === "sale" ? -1n : 1n) * units(l.qty);
+				row(
+					out,
+					masterName(vault.state, l.code),
+					"قبل الحركة " + b.stock.before[l.code],
+					"بعد الحركة " + money(after).replace(/\.?0+$/, "")
+				);
+			}
+			if (b.kind === "sale" && books().perpetual)
+				add(out, "small", "تُحتسب تكلفة البضاعة المباعة في النظام بعد المزامنة وفق تقييم المخزون.");
+		} else if (!b.original && ["sale", "purchase"].includes(b.kind)) {
+			add(out, "small", "فاتورة دون تحديث المخزون.");
+		}
 		el("confirmPost").textContent = b.original ? "تأكيد العكس" : "تأكيد الترحيل";
 		dialog.showModal();
 	}
@@ -522,6 +591,7 @@ export function setupPosting({
 		try {
 			verify(b);
 			await vault.commit((s) => {
+				verifyInvoiceStock(s, b);
 				if (s.queue.some((q) => q.body.operation === b.operation))
 					throw new RangeError("سُجلت العملية سابقًا.");
 				enqueue(s, b, b.original ? null : "posting");
@@ -564,6 +634,11 @@ export function setupPosting({
 		const version = JSON.stringify([
 			vault.state.data.versions?.items,
 			vault.state.data.versions?.customers,
+			vault.state.data.inventory?.warehouses,
+			vault.state.data.inventory?.can_move,
+			data.warehouse_accounts,
+			data.suppliers?.map((r) => r.name),
+			data.buy_items?.map((r) => r.name),
 			vault.state.queue
 				.filter((q) => q.body.task === "master" && !q.included)
 				.map((q) => [q.body.operation, q.invoice, q.review, q.resolved]),
@@ -576,12 +651,13 @@ export function setupPosting({
 		} else if (directoryVersion !== version && !["collection", "payment"].includes(selector.value)) {
 			const fields = capture(panel);
 			build();
-			refill(
+			const restored = refill(
 				panel,
 				fields,
 				() => panel.querySelector("[data-add-row]")?.click(),
 				(value) => translatedMasterRef(vault.state, value)
 			);
+			if (!restored) notice("تغيّرت بعض الخيارات. راجع بيانات العملية قبل الترحيل.");
 		}
 		directoryVersion = version;
 		date.min = data.from_date;
@@ -624,6 +700,12 @@ export function setupPosting({
 		const expand = add(item, "details");
 		add(expand, "summary", "تفاصيل القيد");
 		add(expand, "small", b.operation);
+		if (b.stock)
+			add(
+				expand,
+				"small",
+				"المستودع · " + b.stock.warehouse + " · الإرجاع والإلغاء من الفاتورة في النظام."
+			);
 		if (b.lines && kind !== "journal")
 			for (const l of b.lines)
 				add(expand, "small", masterName(vault.state, l.code) + " · " + l.qty + " × " + l.rate);
@@ -662,12 +744,14 @@ export function setupPosting({
 				await vault.commit((s) => {
 					const current = s.queue.find((v) => v.body.operation === b.operation);
 					if ((current.review || current.blocked) && !current.invoice) current.resolved = true;
+					setDependencies(s.queue);
 				});
 				render();
 			});
 		}
 		if (
 			!b.original &&
+			!b.stock &&
 			!q.review &&
 			!q.blocked &&
 			!q.resolved &&

@@ -11,7 +11,12 @@ from frappe.model.workflow import get_workflow_name
 from frappe.utils import getdate, today
 
 import erpnext
-from erpnext.accounts.default_accounts import STOCK_RECEIVED_BUT_NOT_BILLED, get_default_account
+from erpnext.accounts.default_accounts import (
+	COST_OF_GOODS_SOLD,
+	STOCK_RECEIVED_BUT_NOT_BILLED,
+	get_default_account,
+)
+from erpnext.accounts.local_trade_stock import InvoiceStock
 from erpnext.accounts.party import get_party_account
 from erpnext.accounts.services.gl_validator import validate_accounting_period
 from erpnext.accounts.utils import is_immutable_ledger_enabled
@@ -45,7 +50,7 @@ def _positive(value, quantity=False):
 	return Decimal(value)
 
 
-def _validate_lines(lines, company, sale, total):
+def _validate_lines(lines, company, sale, total, *, update_stock=False):
 	if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
 		frappe.throw(_("Invalid items"))
 	amount = Decimal(0)
@@ -94,7 +99,8 @@ def _validate_lines(lines, company, sale, total):
 	if not sale and erpnext.is_perpetual_inventory_enabled(company.name):
 		stock = {item.name for item in items if item.is_stock_item}
 		if stock:
-			stock_account = get_default_account(company.name, STOCK_RECEIVED_BUT_NOT_BILLED, required=True)
+			purpose = COST_OF_GOODS_SOLD if update_stock else STOCK_RECEIVED_BUT_NOT_BILLED
+			stock_account = get_default_account(company.name, purpose, required=True)
 	for row in lines:
 		if units[row["code"]] != row["unit"]:
 			frappe.throw(_("Stock unit changed. Review this draft."))
@@ -102,7 +108,7 @@ def _validate_lines(lines, company, sale, total):
 			frappe.throw(_("راجع حساب الصنف في الفاتورة."))
 
 
-def _validate_invoice(doc, company, sale, party, control, lines, total, currency, date):
+def _validate_invoice(doc, company, sale, party, control, lines, total, currency, date, inventory=None):
 	account_field = "income_account" if sale else "expense_account"
 	if (
 		doc.company != company
@@ -112,7 +118,7 @@ def _validate_invoice(doc, company, sale, party, control, lines, total, currency
 		or doc.currency != currency
 		or doc.party_account_currency != currency
 		or doc.conversion_rate != 1
-		or doc.update_stock
+		or bool(doc.update_stock) != bool(inventory)
 		or doc.is_return
 		or doc.taxes
 		or doc.discount_amount
@@ -126,6 +132,7 @@ def _validate_invoice(doc, company, sale, party, control, lines, total, currency
 		if (
 			item.item_code != line["code"]
 			or item.get(account_field) != line["account"]
+			or (inventory and (item.warehouse != inventory.warehouse or item.stock_qty != item.qty))
 			or item.uom != line["unit"]
 			or item.stock_uom != item.uom
 			or item.conversion_factor != 1
@@ -138,12 +145,15 @@ def _validate_invoice(doc, company, sale, party, control, lines, total, currency
 			frappe.throw(_("تغيّر سعر الصنف أو كميته أو حسابه. راجع الفاتورة في النظام."))
 
 
-def _verify_ledger(doc, sale, control, party, lines, total):
+def _verify_ledger(doc, sale, control, party, lines, total, inventory=None):
 	"""Compare both sides per account, allowing ERPNext to merge repeated lines."""
 	expected = defaultdict(Decimal)
 	expected[(control, party, sale)] = total
 	for line in lines:
 		expected[(line["account"], "", not sale)] += Decimal(line["qty"]) * Decimal(line["rate"])
+
+	if inventory:
+		inventory.verify(doc, expected)
 
 	# This exact voucher has passed read and submit permission checks. Inspect all its
 	# GL rows internally, including any hidden by the user's report filters.
@@ -194,11 +204,14 @@ def post(
 	lines: list,
 	control: str,
 	total: str,
+	stock: dict | None = None,
 ):
 	"""Submit and acknowledge atomically. A failed comparison aborts the entire request."""
 	org = _authorize(actor, company, kind, date)
 	doctype = INVOICES[kind]
 	payload = ["trade.post", company, date, currency, kind, party, lines, control, total]
+	if stock is not None:
+		payload.append(stock)
 	key, digest, previous = local_sales._check_receipt(actor, operation, doctype, payload)
 	if previous:
 		return previous
@@ -226,7 +239,11 @@ def post(
 		frappe.throw(_("تحقّق من الطرف وحسابه وعملة الشركة."))
 
 	value = _positive(total)
-	_validate_lines(lines, org, sale, value)
+	_validate_lines(lines, org, sale, value, update_stock=stock is not None)
+	inventory = InvoiceStock(org, sale, lines, date, stock) if stock is not None else None
+	if inventory and inventory.account and not sale:
+		# A perpetual purchase with Update Stock debits the warehouse asset directly.
+		lines = [{**line, "account": inventory.account} for line in lines]
 	local_sales._reserve(key, digest)
 	doc = frappe.new_doc(doctype)
 	doc.update(
@@ -236,7 +253,7 @@ def post(
 			"conversion_rate": 1,
 			"posting_date": date,
 			"set_posting_time": 1,
-			"update_stock": 0,
+			"update_stock": int(bool(inventory)),
 			"customer" if sale else "supplier": party,
 			"debit_to" if sale else "credit_to": control,
 			"party_account_currency": currency,
@@ -254,17 +271,21 @@ def post(
 			],
 		}
 	)
+	if inventory:
+		doc.posting_time = inventory.time
+		for row in doc.items:
+			row.warehouse = inventory.warehouse
 	doc.set_missing_values()
 	doc.insert()
 	doc.check_permission("read")
 	doc.check_permission("submit")
 	if get_workflow_name(doctype, doc):
 		frappe.throw(_("تتطلب هذه الفاتورة موافقة داخل النظام."))
-	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date)
+	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory)
 	doc.submit()
 	doc.reload()
-	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date)
-	_verify_ledger(doc, sale, control, party, lines, value)
+	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory)
+	_verify_ledger(doc, sale, control, party, lines, value, inventory)
 	return local_sales.finish_posting(key, doctype, doc.name, operation, company)
 
 

@@ -6,6 +6,7 @@ const vouchers = {
 	"Journal Entry": "قيد يومية",
 	"Payment Entry": "سند قبض أو دفع",
 	"Stock Entry": "حركة مخزون",
+	"Stock Reconciliation": "جرد وتسوية",
 	"Delivery Note": "إذن تسليم",
 	"Purchase Receipt": "استلام مشتريات",
 	"POS Invoice": "فاتورة نقطة بيع",
@@ -71,6 +72,16 @@ export function setupReports({ vault, currency, row, el }) {
 		note.textContent = [
 			label + " · الحسابات النشطة المتاحة حتى " + books.as_of,
 			local.length !== eligible.length && "استُبعدت قيود محلية بعملة أو حساب غير متاح",
+			books.perpetual &&
+				queue.some(
+					(q) =>
+						!q.included &&
+						!q.review &&
+						!q.resolved &&
+						!q.blocked &&
+						(q.body.task === "inventory" || (q.body.stock && q.body.kind === "sale"))
+				) &&
+				"تظهر قيود تقييم المخزون وتكلفة المبيعات بعد المزامنة",
 			books.partial && "البيانات جزئية حسب صلاحياتك",
 			local.length && "تشمل التعديلات المحلية غير المثبتة في هذه النسخة",
 			queue.some(

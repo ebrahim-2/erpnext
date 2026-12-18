@@ -53,6 +53,7 @@ function available(q, { data, queue }, date) {
 		books = data.books;
 	if (
 		b.original ||
+		b.stock ||
 		!["sale", "purchase"].includes(b.kind) ||
 		!books?.can_read_ledger ||
 		!books.permissions[b.kind] ||

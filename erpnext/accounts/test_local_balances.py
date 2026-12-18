@@ -87,3 +87,47 @@ class TestLocalBalances(ERPNextTestSuite):
 
 	def test_large_balance_keeps_minor_units(self):
 		self.assertEqual(local_balances._amount("9007199254740992.37", 2), "9007199254740992.37")
+
+	def test_warehouse_asset_accounts_match_purchase_controller(self):
+		from erpnext.stock import get_warehouse_account_map
+
+		company = "_Test Company with perpetual inventory"
+		books = local_balances.get_books(company)
+		self.assertTrue(books["permissions"]["purchase"])
+		self.assertTrue(books["perpetual"])
+		mapping = books["warehouse_accounts"]
+		warehouse = "Stores - TCP1"
+		native = get_warehouse_account_map(company)
+		self.assertEqual(mapping[warehouse], native[warehouse].account)
+		assets = {
+			row.name for row in books["accounts"] if row.account_type == "Stock" and row.root_type == "Asset"
+		}
+		self.assertTrue(set(mapping.values()).issubset(assets))
+		for name, account in mapping.items():
+			self.assertEqual(native[name].account, account)
+			self.assertFalse(native[name].is_group)
+
+	def test_warehouse_inheritance_respects_visibility_and_inventory_mode(self):
+		company = frappe.get_doc("Company", "_Test Company with perpetual inventory")
+		accounts = [frappe._dict(name="Permitted", account_type="Stock", root_type="Asset")]
+		parent = frappe._dict(name="Parent", is_group=1, company=company.name, account="Permitted")
+		child = frappe._dict(name="Child", is_group=0, company=company.name, parent_warehouse="Parent")
+		hidden = frappe._dict(name="Restricted", is_group=0, company=company.name, account="Private")
+		disabled = frappe._dict(
+			name="Disabled", is_group=0, company=company.name, account="Permitted", disabled=1
+		)
+		with (
+			patch("frappe.get_list", return_value=[parent, child, hidden, disabled]) as warehouses,
+			patch.object(local_balances, "get_company_stock_accounts", return_value=["Permitted", "Private"]),
+		):
+			self.assertEqual(local_balances._warehouse_accounts(company, accounts), {"Child": "Permitted"})
+			warehouses.assert_called_once()
+		child.account = None
+		with patch("frappe.get_list", return_value=[child]):
+			self.assertEqual(local_balances._warehouse_accounts(company, accounts), {})
+		with patch.object(local_balances, "_can_read", return_value=False):
+			self.assertEqual(local_balances._warehouse_accounts(company, accounts), {})
+		company.enable_item_wise_inventory_account = 1
+		self.assertEqual(local_balances._warehouse_accounts(company, accounts), {})
+		company.enable_item_wise_inventory_account = company.enable_perpetual_inventory = 0
+		self.assertEqual(local_balances._warehouse_accounts(company, accounts), {})
