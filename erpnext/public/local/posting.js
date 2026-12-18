@@ -1,4 +1,17 @@
-import { active, entries, titles, validate, units, product, money, routes, withCurrency } from "./ledger.js";
+import { capture, refill } from "./recovery.js";
+import { masterDirectory, masterName, translatedMasterRef } from "./masters.js";
+import {
+	enqueue,
+	active,
+	entries,
+	titles,
+	validate,
+	units,
+	product,
+	money,
+	routes,
+	withCurrency,
+} from "./ledger.js";
 const journalTypes = new Set([
 	"",
 	"Bank",
@@ -60,6 +73,7 @@ function pair(parent) {
 }
 const short = (body) => body.operation.slice(0, 8);
 export function setupPosting({
+	returns,
 	vault,
 	currency,
 	row,
@@ -73,6 +87,7 @@ export function setupPosting({
 	sync,
 }) {
 	const books = () => vault.state.data.books;
+	const directory = () => masterDirectory(vault.state);
 	const accounts = (filter) => books().accounts.filter(filter);
 	const selector = el("kind"),
 		panel = el("postFields"),
@@ -82,7 +97,7 @@ export function setupPosting({
 	const display = (value) =>
 		withCurrency(money(value, books().precision), currency[books().currency] || books().currency);
 	const parties = (sale) =>
-		(sale ? vault.state.data.customers : books().suppliers)
+		(sale ? directory().customers : directory().suppliers)
 			.filter((r) => !r.default_currency || r.default_currency === books().currency)
 			.map((r) => ({ name: r.name, label: r.customer_name || r.supplier_name }));
 	const reversed = (q) =>
@@ -93,6 +108,21 @@ export function setupPosting({
 		const known = new Set(books().accounts.map((a) => a.name));
 		function append(r) {
 			if (!known.has(r.control)) return;
+			if (
+				queue.some(
+					(q) =>
+						q.body.task === "return" &&
+						!q.included &&
+						q.body.trade === (pay ? "purchase" : "sale") &&
+						!q.resolved &&
+						(q.body.source === r.source ||
+							(r.against &&
+								queue.some(
+									(v) => v.body.operation === q.body.source && v.invoice === r.against
+								)))
+				)
+			)
+				return;
 			const relevant = queue.filter(
 				(q) =>
 					(q.body.against &&
@@ -133,7 +163,7 @@ export function setupPosting({
 				source: b.operation,
 				control: b.control,
 				outstanding: b.total,
-				label: b.party + " · محلي " + short(b),
+				label: masterName(vault.state, b.party) + " · محلي " + short(b),
 				date: b.date,
 			});
 		}
@@ -235,7 +265,7 @@ export function setupPosting({
 		}
 		append();
 		append();
-		button(panel, "إضافة سطر", append);
+		button(panel, "إضافة سطر", append).dataset.addRow = "1";
 		return () => Array.from(rows.children, (r) => r.read());
 	}
 	function trade(sale) {
@@ -248,7 +278,7 @@ export function setupPosting({
 			accounts((a) => a.account_type === (sale ? "Receivable" : "Payable")),
 			sale ? defaults.receivable : defaults.payable
 		);
-		const items = sale ? vault.state.data.items : books().buy_items;
+		const items = sale ? directory().items : directory().buy_items;
 		const rows = add(panel, "div");
 		function append() {
 			if (rows.children.length >= 100) return;
@@ -257,7 +287,7 @@ export function setupPosting({
 				line,
 				"الصنف",
 				"code",
-				items.map((r) => ({ name: r.name, label: r.item_name + " · " + r.name }))
+				items.map((r) => ({ name: r.name, label: r.item_name + " · " + (r.local ? "محلي" : r.name) }))
 			);
 			const unit = add(line, "small");
 			const values = pair(line);
@@ -298,7 +328,7 @@ export function setupPosting({
 			});
 		}
 		append();
-		button(panel, "إضافة صنف", append);
+		button(panel, "إضافة صنف", append).dataset.addRow = "1";
 		add(
 			panel,
 			"p",
@@ -359,6 +389,7 @@ export function setupPosting({
 	}
 	let read,
 		signature = "",
+		directoryVersion = "",
 		candidate;
 	function build() {
 		panel.replaceChildren();
@@ -450,7 +481,7 @@ export function setupPosting({
 		el("previewDetail").textContent = [
 			b.company,
 			b.date,
-			b.party || b.customer || b.supplier,
+			masterName(vault.state, b.party || b.customer || b.supplier),
 			b.remark,
 			b.against || b.source?.slice(0, 8),
 			b.original?.slice(0, 8),
@@ -460,7 +491,12 @@ export function setupPosting({
 		const out = el("breakdown");
 		out.replaceChildren();
 		for (const r of entries(b))
-			row(out, r.account, r.party, units(r.debit) > 0n ? "مدين " + r.debit : "دائن " + r.credit);
+			row(
+				out,
+				r.account,
+				masterName(vault.state, r.party),
+				units(r.debit) > 0n ? "مدين " + r.debit : "دائن " + r.credit
+			);
 		el("confirmPost").textContent = b.original ? "تأكيد العكس" : "تأكيد الترحيل";
 		dialog.showModal();
 	}
@@ -488,7 +524,7 @@ export function setupPosting({
 			await vault.commit((s) => {
 				if (s.queue.some((q) => q.body.operation === b.operation))
 					throw new RangeError("سُجلت العملية سابقًا.");
-				s.queue.push({ body: b, created: Date.now() });
+				enqueue(s, b, b.original ? null : "posting");
 			}, true);
 		} catch (err) {
 			el("postError").textContent =
@@ -525,12 +561,29 @@ export function setupPosting({
 		el("postingInfo").textContent =
 			(currency[data.currency] || data.currency) + " · آخر أرصدة مؤكدة " + data.as_of;
 		const next = JSON.stringify([data.currency, modesAllowed]);
+		const version = JSON.stringify([
+			vault.state.data.versions?.items,
+			vault.state.data.versions?.customers,
+			vault.state.queue
+				.filter((q) => q.body.task === "master" && !q.included)
+				.map((q) => [q.body.operation, q.invoice, q.review, q.resolved]),
+		]);
 		if (next !== signature) {
 			signature = next;
 			selector.replaceChildren(...modesAllowed.map((m) => new Option(modes[m], m)));
 			date.value = today();
 			build();
+		} else if (directoryVersion !== version && !["collection", "payment"].includes(selector.value)) {
+			const fields = capture(panel);
+			build();
+			refill(
+				panel,
+				fields,
+				() => panel.querySelector("[data-add-row]")?.click(),
+				(value) => translatedMasterRef(vault.state, value)
+			);
 		}
+		directoryVersion = version;
 		date.min = data.from_date;
 		date.max = today() < data.to_date ? today() : data.to_date;
 		if (
@@ -554,7 +607,7 @@ export function setupPosting({
 			: "مرحّل محليًا";
 		const detail = [
 			b.date,
-			b.remark || b.party || b.customer || b.supplier,
+			b.remark || masterName(vault.state, b.party || b.customer || b.supplier),
 			b.against || b.source?.slice(0, 8),
 			b.original?.slice(0, 8),
 			withCurrency(money(validate(b), 6).replace(/\.?0+$/, ""), currency[b.currency] || b.currency),
@@ -572,16 +625,22 @@ export function setupPosting({
 		add(expand, "summary", "تفاصيل القيد");
 		add(expand, "small", b.operation);
 		if (b.lines && kind !== "journal")
-			for (const l of b.lines) add(expand, "small", l.code + " · " + l.qty + " × " + l.rate);
+			for (const l of b.lines)
+				add(expand, "small", masterName(vault.state, l.code) + " · " + l.qty + " × " + l.rate);
 		for (const l of entries(b))
 			add(
 				expand,
 				"small",
-				[l.account, l.party, units(l.debit) > 0n ? "مدين " + l.debit : "دائن " + l.credit]
+				[
+					l.account,
+					masterName(vault.state, l.party),
+					units(l.debit) > 0n ? "مدين " + l.debit : "دائن " + l.credit,
+				]
 					.filter(Boolean)
 					.join(" · ")
 			);
 		const actions = add(item, "div");
+		returns.offer(q, actions);
 		if (q.invoice) {
 			const link = add(actions, "a", "فتح");
 			link.href = "/desk/" + routes[kind] + "/" + encodeURIComponent(q.invoice);
@@ -613,7 +672,10 @@ export function setupPosting({
 			!q.blocked &&
 			!q.resolved &&
 			books()?.permissions["cancel_" + kind] &&
-			!reversed(q)
+			!reversed(q) &&
+			!vault.state.queue.some(
+				(r) => r.body.task === "return" && r.body.source === b.operation && !r.resolved
+			)
 		) {
 			button(actions, "عكس القيد", () => {
 				try {

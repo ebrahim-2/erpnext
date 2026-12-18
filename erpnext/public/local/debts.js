@@ -1,3 +1,4 @@
+import { masterName } from "./masters.js";
 import { active, money, units, withCurrency } from "./ledger.js";
 
 // The snapshot already includes acknowledged payments. Only apply movements
@@ -19,7 +20,14 @@ function invoices({ data, queue }, payable) {
 	if (!source) warnings.add("لا تتوفر قائمة الفواتير المستحقة من النظام.");
 	else if (payable ? data.payables_limited || source.length >= 500 : data.collections.limited)
 		warnings.add("تظهر الفواتير المحفوظة فقط بسبب حد التنزيل.");
-	if (queue.some((q) => [kind, settlement].includes(q.body.kind) && !q.resolved && (q.review || q.blocked)))
+	if (
+		queue.some(
+			(q) =>
+				[kind, settlement].includes(q.body.kind || q.body.trade) &&
+				!q.resolved &&
+				(q.review || q.blocked)
+		)
+	)
 		warnings.add("استُبعدت عمليات بانتظار المراجعة.");
 	const incomplete = () => warnings.add("تعذّرت مطابقة بعض العمليات. راجع الحساب في النظام بعد المزامنة.");
 	for (const r of source || []) {
@@ -96,7 +104,16 @@ function invoices({ data, queue }, payable) {
 		r.remaining += reverse ? value : -value;
 		r.local = true;
 	}
-	for (const r of balances.values()) r.label ||= names.get(r.party) || r.party;
+	for (const q of queue) {
+		if (!active(q) || q.body.task !== "return" || q.body.trade !== kind) continue;
+		const source = history.get(q.body.source);
+		const key = source && keyFor(source);
+		const invoice = balances.get(key);
+		if (invoice && invoice.party === q.body.party && invoice.remaining === units(q.body.total))
+			balances.delete(key);
+		else incomplete();
+	}
+	for (const r of balances.values()) r.label ||= names.get(r.party) || masterName({ data, queue }, r.party);
 	return { rows: [...balances.values()].filter((r) => r.remaining > 0n), warnings: [...warnings] };
 }
 

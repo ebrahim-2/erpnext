@@ -10,7 +10,7 @@ from uuid import UUID
 import frappe
 from frappe import _
 from frappe.sessions import get_csrf_token
-from frappe.utils import getdate, today
+from frappe.utils import cint, getdate, today
 
 RECEIPT = "Offline Sales Receipt"
 INVOICE = "Sales Invoice"
@@ -24,8 +24,10 @@ def _can_collect():
 
 
 def _profile_access():
+	from erpnext.stock.local_inventory import can_access
+
 	frappe.has_permission("Company", throw=True)
-	if frappe.has_permission("Account") and frappe.has_permission("GL Entry"):
+	if can_access() or (frappe.has_permission("Account") and frappe.has_permission("GL Entry")):
 		return
 	_authorize()
 
@@ -58,9 +60,11 @@ def session():
 
 @frappe.whitelist(methods=["POST"])
 def snapshot(company: str, pending: list | None = None, versions: dict | None = None):
-	from erpnext.accounts import local_payment
+	from erpnext.accounts import local_cash_count, local_payment
 	from erpnext.accounts.local_balances import get_books
 	from erpnext.accounts.page.business_day.business_day import get_overview
+	from erpnext.selling import local_masters
+	from erpnext.stock import local_inventory
 
 	_profile_access()
 	can_read_sales = frappe.has_permission(INVOICE) and frappe.has_permission("Customer")
@@ -118,6 +122,10 @@ def snapshot(company: str, pending: list | None = None, versions: dict | None = 
 		"company": company,
 		"currency": currency,
 		"can_sell": can_sell,
+		"offline_hours": min(168, max(1, cint(frappe.conf.get("local_offline_hours", 24)))),
+		"inventory": local_inventory.snapshot(company),
+		"cash_count": local_cash_count.snapshot(company) if books["can_read_ledger"] else None,
+		"masters": local_masters.snapshot(company),
 		"books": books,
 		"payables": local_payment.snapshot(company) if books["permissions"]["payment"] else None,
 		"confirmed": _confirmed(company, pending or []),
@@ -133,7 +141,17 @@ def snapshot(company: str, pending: list | None = None, versions: dict | None = 
 def _compact(data, versions):
 	"""Re-evaluate permissions every time, omit unchanged large sections on the wire."""
 	result = dict(data, versions={})
-	for section in ("customers", "items", "books", "recent", "collections", "payables"):
+	for section in (
+		"customers",
+		"items",
+		"books",
+		"recent",
+		"collections",
+		"payables",
+		"inventory",
+		"masters",
+		"cash_count",
+	):
 		digest = hashlib.sha256(frappe.as_json(data[section], indent=None).encode()).hexdigest()
 		result["versions"][section] = digest
 		if versions.get(section) == digest:

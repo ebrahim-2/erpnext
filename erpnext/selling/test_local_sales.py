@@ -133,6 +133,29 @@ class TestLocalSales(ERPNextTestSuite):
 		versions["customers"] = "old"
 		second = snapshot(self.args["company"], versions=versions)
 		self.assertEqual(first["customers"], second["customers"])
-		for section in ("items", "recent", "books", "collections", "payables"):
+		for section in (
+			"items",
+			"recent",
+			"books",
+			"collections",
+			"payables",
+			"inventory",
+			"masters",
+			"cash_count",
+		):
 			self.assertNotIn(section, second)
 		self.assertEqual(first["versions"], second["versions"])
+
+	def test_offline_access_window(self):
+		from erpnext.selling.local_sales import snapshot
+
+		before = frappe.conf.get("local_offline_hours")
+		try:
+			for hours, expected in [(336, 168), (48, 48), (-1, 1)]:
+				frappe.conf.local_offline_hours = hours
+				self.assertEqual(snapshot(self.args["company"])["offline_hours"], expected)
+		finally:
+			if before is None:
+				frappe.conf.pop("local_offline_hours", None)
+			else:
+				frappe.conf.local_offline_hours = before

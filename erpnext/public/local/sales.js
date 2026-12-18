@@ -1,18 +1,30 @@
+import { setupCashCount, cashCountLabel } from "./cash_count.js";
+import { setupReturns } from "./returns.js";
+import { setupInventory, inventoryLabel, stockCatalog } from "./inventory.js";
+import {
+	setupMasters,
+	masterDirectory,
+	masterLabel,
+	masterName,
+	translatedMasterRef,
+	resolveMasterRefs,
+} from "./masters.js";
+import { setupRecovery } from "./recovery.js";
 import { setupDebts } from "./debts.js";
 import { setupPosting } from "./posting.js";
 import { setupReports } from "./reports.js";
-import { request, dependency, setDependencies, updateSnapshot, withCurrency } from "./ledger.js";
+import { enqueue, request, dependency, setDependencies, updateSnapshot, withCurrency } from "./ledger.js";
 let posting, refreshDebts, refreshReports;
 import { setupBackup } from "./backup.js";
 import { setupCollections } from "./collect.js";
 import { openDatabase, read, unlock } from "./vault.js";
 
-let refreshCollections;
+let refreshCollections, inventory, masters, cashCount, recovery;
 const el = (id) => document.getElementById(id);
 const currency = { YER: "ريال يمني قديم", YRN: "ريال يمني جديد", USD: "دولار أمريكي", SAR: "ريال سعودي" };
 const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Aden" }).format(new Date());
 const localTime = (ms) => new Date(ms).toLocaleString("ar-YE", { dateStyle: "short", timeStyle: "short" });
-const expiry = 24 * 60 * 60 * 1000;
+const expiry = (data) => Math.min(data.offline_hours || 24, 168) * 3600000;
 let db,
 	vault,
 	auth,
@@ -36,7 +48,7 @@ function lock() {
 }
 function expired() {
 	const age = Date.now() - vault.state.updated;
-	if (age >= 0 && age <= expiry) return false;
+	if (age >= 0 && age <= expiry(vault.state.data)) return false;
 	lock();
 	return true;
 }
@@ -56,9 +68,7 @@ async function api(method, data) {
 				headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": auth.csrf },
 				body: JSON.stringify(data),
 			});
-		const path = method.startsWith("erpnext.accounts.")
-			? method
-			: "erpnext.selling.local_sales." + method;
+		const path = method.startsWith("erpnext.") ? method : "erpnext.selling.local_sales." + method;
 		const response = await fetch("/api/method/" + path, options);
 		if (!response.ok) {
 			let reason = "";
@@ -126,7 +136,9 @@ async function start() {
 	} catch (error) {
 		status(error.status ? "يلزم تسجيل الدخول" : "دون اتصال");
 		if (!ids.length)
-			notice("لأول استخدام، اتصل بالشبكة وسجّل الدخول بحساب لديه صلاحية المبيعات أو القبض.");
+			notice(
+				"لأول استخدام، اتصل بالشبكة وسجّل الدخول بحساب لديه صلاحية المبيعات أو المحاسبة أو المخزون."
+			);
 	}
 }
 
@@ -155,7 +167,10 @@ el("access").onsubmit = async (event) => {
 					!auth.companies.some((c) => c.name === opened.state.data.company))
 			)
 				return notice("سجّل الدخول بالحساب الذي جهّز هذا الملف.");
-			if (Date.now() < opened.state.updated || Date.now() - opened.state.updated > expiry) {
+			if (
+				Date.now() < opened.state.updated ||
+				Date.now() - opened.state.updated > expiry(opened.state.data)
+			) {
 				auth = await api("session");
 				if (auth.user !== opened.state.data.user) return notice("سجّل الدخول بالحساب الأصلي.");
 				const data = await download(opened.state);
@@ -166,19 +181,11 @@ el("access").onsubmit = async (event) => {
 			}
 			vault = opened;
 			setupBackup(vault, render);
-			posting = setupPosting({
-				vault,
-				currency,
-				row,
-				el,
-				number,
-				today,
-				notice,
-				expired,
-				render,
-				tab,
-				sync,
-			});
+			const context = { vault, el, row, today, number, notice, render, sync, expired, tab, currency };
+			inventory = setupInventory(context);
+			masters = setupMasters(context);
+			cashCount = setupCashCount(context);
+			posting = setupPosting({ ...context, returns: setupReturns(context) });
 			refreshDebts = setupDebts({ vault, el, row, currency, today });
 			refreshReports = setupReports({ vault, currency, row, el });
 			refreshCollections = setupCollections({
@@ -204,13 +211,24 @@ el("access").onsubmit = async (event) => {
 			resetTimer();
 			render();
 			addLine();
+			recovery = setupRecovery({
+				...context,
+				posting,
+				inventory,
+				masters,
+				cashCount,
+				addLine,
+				translate: (value) => translatedMasterRef(vault.state, value),
+			});
 			sync();
 			await new Promise((resolve) => window.addEventListener("pagehide", resolve, { once: true }));
 		});
 	} catch (err) {
 		if (err.name === "OperationError") notice("تعذّر فتح الملف. تحقّق من عبارة المرور.");
 		else if (!setup && (err.status || err.name === "TypeError"))
-			notice("يلزم اتصال وتسجيل دخول لتحديث صلاحيات الملف بعد ٢٤ ساعة. عملياتك محفوظة.");
+			notice(
+				"يلزم اتصال وتسجيل دخول لتحديث صلاحيات الملف بعد انتهاء مهلة العمل دون اتصال. عملياتك محفوظة."
+			);
 		else notice("تعذّر تجهيز الملف. تحقّق من الاتصال والصلاحيات ومساحة التخزين.");
 	} finally {
 		el("enter").disabled = false;
@@ -262,36 +280,70 @@ function describe(item) {
 				Number(item.stock).toLocaleString("en-US", { maximumFractionDigits: 6 });
 }
 function directory() {
-	const { customers, items } = vault.state.data;
+	const { customers, items, suppliers } = masterDirectory(vault.state);
 	const query = el("find").value.trim().toLowerCase();
 	const target = el("results");
 	target.replaceChildren();
-	const matches = [...customers, ...items].filter((r) =>
-		[r.name, r.customer_name, r.item_name].join(" ").toLowerCase().includes(query)
+	const matches = [...customers, ...suppliers, ...items].filter((r) =>
+		[
+			r.name,
+			r.customer_name,
+			r.item_name,
+			r.supplier_name,
+			r.code,
+			r.barcode,
+			...(barcodes.get(r.name) || []),
+		]
+			.join(" ")
+			.toLowerCase()
+			.includes(query)
 	);
 	for (const r of matches.slice(0, 50)) {
-		row(target, r.customer_name || r.item_name, r.name, r.customer_name ? "عميل" : describe(r));
+		row(
+			target,
+			label(r),
+			r.local ? "محلي" : r.name,
+			r.customer_name ? "عميل" : r.supplier_name ? "مورّد" : describe(r)
+		);
 	}
 	if (matches.length > 50) target.append("تظهر أول ٥٠ نتيجة. اكتب لتضييق البحث.");
 	if (!matches.length) target.append("لا توجد نتائج في النسخة المحلية.");
 }
-const label = (r) => r.customer_name || r.item_name;
+const label = (r) => r.customer_name || r.item_name || r.supplier_name;
+let barcodes = new Map();
 function lookup(list, input) {
 	const value = input.value.trim();
-	const exact = list.find((r) => r.name === value);
-	if (exact) return exact;
-	const matches = list.filter((r) => label(r) === value);
+	if (!value) return null;
+	const matches = list.filter(
+		(r) =>
+			r.name === value ||
+			label(r) === value ||
+			r.code === value ||
+			r.barcode === value ||
+			(r.stock_uom && barcodes.get(r.name)?.includes(value))
+	);
 	return matches.length === 1 ? matches[0] : null;
 }
 function render() {
 	const { queue, data, updated } = vault.state;
 	el("title").textContent = data.company;
 	el("currency").textContent = currency[data.currency] || data.currency;
-	el("updated").textContent = "آخر تحديث للدليل · " + localTime(updated);
+	el("updated").textContent =
+		"آخر تحديث · " + localTime(updated) + " · متاح دون اتصال حتى " + localTime(updated + expiry(data));
+	barcodes = new Map(
+		data.inventory?.items.map((i) => [
+			i.name,
+			i.barcodes.filter((b) => b.unit === i.stock_uom).map((b) => b.barcode),
+		])
+	);
+	const directoryData = masterDirectory(vault.state);
+	const stock = stockCatalog(vault.state);
 	el("limit").hidden = !data.limited;
 	el("count").textContent = queue.filter((q) => !q.invoice && !q.resolved).length || "";
 	for (const key of ["customers", "items"]) {
-		el(key).replaceChildren(...data[key].map((r) => new Option(label(r), r.name)));
+		el(key).replaceChildren(
+			...directoryData[key].map((r) => new Option(label(r), r.local ? label(r) : r.name))
+		);
 	}
 	const out = el("outbox");
 	out.replaceChildren();
@@ -305,29 +357,66 @@ function render() {
 			});
 			continue;
 		}
-		const lines = info.against
-			? "قبض · " +
-			  withCurrency(info.amount, currency[info.currency] || info.currency) +
-			  " · " +
-			  info.against +
-			  " · " +
-			  info.account
-			: info.lines.map((r) => r.code + " × " + r.qty).join("، ");
+		const task = info.task;
+		const lines =
+			task === "return"
+				? [
+						info.trade === "sale" ? "مرتجع مبيعات" : "مرتجع مشتريات",
+						masterName(vault.state, info.party),
+						withCurrency(info.total, currency[info.currency] || info.currency),
+						queue.find((r) => r.body.operation === info.source)?.invoice ||
+							info.source.slice(0, 8),
+				  ].join(" · ")
+				: task === "cash_count"
+				? cashCountLabel(info, currency)
+				: task === "master"
+				? masterLabel(info)
+				: task === "inventory"
+				? inventoryLabel(info, stock)
+				: info.against
+				? "قبض · " +
+				  withCurrency(info.amount, currency[info.currency] || info.currency) +
+				  " · " +
+				  info.against +
+				  " · " +
+				  info.account
+				: info.lines.map((r) => masterName(vault.state, r.code) + " × " + r.qty).join("، ");
 		const entry = row(
 			out,
-			info.customer,
-			(q.invoice || info.date) + " · " + lines,
+			task ? lines : masterName(vault.state, info.customer),
+			[info.date, q.invoice, task ? "" : lines, q.review && !q.resolved ? q.reason : ""]
+				.filter(Boolean)
+				.join(" · "),
 			q.resolved
 				? "تمت المعالجة يدويًا"
 				: q.invoice
 				? "تمت المزامنة"
 				: q.review
 				? "تحتاج إلى مراجعة"
+				: q.blocked
+				? "بانتظار معالجة الأصل"
 				: "بانتظار المزامنة",
 			q.resolved ? "resolved" : q.invoice ? "accepted" : q.review ? "review" : "pending"
 		);
-		if (q.invoice) invoiceLink(entry, q.invoice, Boolean(info.against));
-		else if (q.review && !q.resolved) {
+		if (q.invoice && task) {
+			const route =
+				task === "return"
+					? info.trade === "sale"
+						? "sales-invoice"
+						: "purchase-invoice"
+					: task === "cash_count"
+					? "cashbox-close"
+					: task === "master"
+					? info.action
+					: info.action === "count"
+					? "stock-reconciliation"
+					: "stock-entry";
+			const link = document.createElement("a");
+			link.textContent = "فتح";
+			link.href = "/desk/" + route + "/" + encodeURIComponent(q.invoice);
+			entry.append(link);
+		} else if (q.invoice) invoiceLink(entry, q.invoice, Boolean(info.against));
+		else if ((q.review || q.blocked) && !q.resolved) {
 			const retryButton = document.createElement("button");
 			retryButton.textContent = "إعادة المحاولة";
 			retryButton.onclick = () => {
@@ -339,23 +428,26 @@ function render() {
 				if (
 					syncing ||
 					!window.confirm(
-						"هل راجعت السجلات في النظام وعالجت هذه المسودة يدويًا؟ ستبقى في السجل المحلي ولن تُرسل أو تُضمّن في النسخ الاحتياطية."
+						"هل راجعت السجلات في النظام وعالجت هذه العملية يدويًا؟ ستبقى في السجل المحلي ولن تُرسل أو تُضمّن في النسخ الاحتياطية."
 					)
 				)
 					return;
 				try {
 					await vault.commit((s) => {
 						const current = s.queue.find((r) => r.body.operation === info.operation);
-						if (current?.review && !current.invoice) current.resolved = true;
+						if ((current?.review || current?.blocked) && !current.invoice)
+							current.resolved = true;
+						setDependencies(s.queue);
 					});
 					render();
-					notice("تم إيقاف المزامنة لهذه المسودة فقط.");
+					notice("تم إيقاف المزامنة لهذه العملية فقط.");
 				} catch {
-					notice("تعذّر حفظ التغيير. المسودة لا تزال بانتظار المراجعة.");
+					notice("تعذّر حفظ التغيير. العملية لا تزال بانتظار المراجعة.");
 				}
 			};
 			const controls = document.createElement("div");
-			controls.append(retryButton, resolveButton);
+			if (!q.blocked) controls.append(retryButton);
+			controls.append(resolveButton);
 			entry.append(controls);
 		}
 	}
@@ -372,10 +464,14 @@ function render() {
 		invoiceLink(entry, r.name);
 	}
 	if (!data.recent.length) recent.textContent = "لا توجد فواتير للعرض.";
+	inventory.render();
+	masters.render();
+	cashCount.render();
 	refreshCollections();
 	posting.refresh();
 	refreshReports();
 	refreshDebts();
+	recovery?.();
 	directory();
 }
 function tab(name) {
@@ -388,7 +484,7 @@ function addLine() {
 	const line = el("line").content.firstElementChild.cloneNode(true);
 	const field = line.querySelector("input");
 	field.oninput = () => {
-		const item = lookup(vault.state.data.items, field);
+		const item = lookup(masterDirectory(vault.state).items, field);
 		line.querySelector("small").textContent = item ? item.item_name + " · " + describe(item) : "";
 	};
 	line.querySelector("button").onclick = () => line.remove();
@@ -405,14 +501,15 @@ el("invoice").onsubmit = async (event) => {
 	if (el("save").disabled || vault.state.data.can_sell === false) return;
 	const { data } = vault.state;
 	if (expired()) return;
-	const customer = lookup(data.customers, el("customer"));
+	const { customers, items } = masterDirectory(vault.state);
+	const customer = lookup(customers, el("customer"));
 	if (!customer) return notice("اختر العميل من الدليل أو أدخل رقمه.");
 	if (customer.default_currency && customer.default_currency !== data.currency)
 		return notice("عملة العميل مختلفة. أنشئ هذه الفاتورة في النظام عند الاتصال.");
 	const lines = [];
 	for (const line of el("lines").children) {
 		const [input, quantity] = line.querySelectorAll("input");
-		const item = lookup(data.items, input);
+		const item = lookup(items, input);
 		const qty = number(quantity.value);
 		if (!item || !/^[0-9]{1,9}(\.[0-9]{1,6})?$/.test(qty) || Number(qty) <= 0)
 			return notice("اختر الصنف من الدليل وأدخل كمية موجبة.");
@@ -429,7 +526,7 @@ el("invoice").onsubmit = async (event) => {
 	};
 	el("save").disabled = true;
 	try {
-		await vault.commit((s) => s.queue.push({ body }), true);
+		await vault.commit((s) => enqueue(s, body, "sale"), true);
 		el("invoice").reset();
 		el("lines").replaceChildren();
 		addLine();
@@ -446,11 +543,23 @@ el("invoice").onsubmit = async (event) => {
 
 async function download(state) {
 	const pending = state.queue
-		.filter((q) => q.body.kind && !q.invoice && !q.resolved)
+		.filter(
+			(q) => (q.body.kind || ["inventory", "return"].includes(q.body.task)) && !q.invoice && !q.resolved
+		)
 		.map((q) => q.body.operation);
 	const versions = state.data.versions || {};
 	const data = await api("snapshot", { company: state.data.company, pending, versions });
-	for (const key of ["customers", "items", "books", "recent", "collections", "payables"]) {
+	for (const key of [
+		"customers",
+		"items",
+		"books",
+		"recent",
+		"collections",
+		"payables",
+		"inventory",
+		"masters",
+		"cash_count",
+	]) {
 		if (Object.hasOwn(data, key)) continue;
 		if (!versions[key] || versions[key] !== data.versions?.[key] || !Object.hasOwn(state.data, key))
 			throw new Error("snapshot");
@@ -458,6 +567,12 @@ async function download(state) {
 	}
 	return data;
 }
+const taskMethods = {
+	inventory: "erpnext.stock.local_inventory.record",
+	master: "erpnext.selling.local_masters.record",
+	return: "erpnext.accounts.local_returns.record",
+	cash_count: "erpnext.accounts.local_cash_count.record",
+};
 let rerun = false;
 async function sync(recheck) {
 	if (!vault || locked) return;
@@ -478,15 +593,20 @@ async function sync(recheck) {
 			return lock();
 		el("login").hidden = true;
 		let interrupted = false;
-		for (const q of vault.state.queue) {
-			if (q.invoice || q.resolved || (q.review && q.body.operation !== recheck)) continue;
+		// Resolve against the latest committed queue. A previous acknowledgement
+		// may have replaced temporary local names in a dependent invoice.
+		for (const { body } of vault.state.queue) {
+			const q = vault.state.queue.find((r) => r.body.operation === body.operation);
+			if (!q || q.invoice || q.resolved || (q.review && q.body.operation !== recheck)) continue;
 			if (dependency(q, vault.state.queue)) {
 				if (q.body.operation === recheck) notice("راجع العملية الأصلية وأرسلها أولًا.");
 				continue;
 			}
 			let ack, reason;
 			try {
-				ack = q.body.kind
+				ack = q.body.task
+					? await api(taskMethods[q.body.task], { payload: q.body })
+					: q.body.kind
 					? await api(...request(q.body))
 					: await api(q.body.against ? "save_collection" : "save_draft", q.body);
 				if (!ack.name || ack.operation !== q.body.operation) throw new Error("receipt");
@@ -514,14 +634,17 @@ async function sync(recheck) {
 				const current = s.queue.find((r) => r.body.operation === q.body.operation);
 				if (ack) {
 					current.invoice = ack.name;
+					if (current.body.task === "master") {
+						for (const r of s.queue) if (!r.invoice && !r.resolved) resolveMasterRefs(s, r.body);
+					}
 					current.review = false;
 				} else {
 					current.review = true;
 					current.reason = reason;
 				}
 				setDependencies(s.queue);
-				const done = s.queue.filter((r) => r.invoice && !r.body.kind).slice(-30);
-				s.queue = s.queue.filter((r) => r.body.kind || !r.invoice || done.includes(r));
+				const done = s.queue.filter((r) => r.invoice && !r.body.kind && !r.body.task).slice(-30);
+				s.queue = s.queue.filter((r) => r.body.kind || r.body.task || !r.invoice || done.includes(r));
 			});
 			render();
 		}
@@ -534,7 +657,7 @@ async function sync(recheck) {
 		if (interrupted) throw new Error("retry");
 		retry = 0;
 		status("متصل");
-		if (vault.state.queue.some((q) => q.review && !q.resolved))
+		if (vault.state.queue.some((q) => (q.review || q.blocked) && !q.resolved))
 			notice("تحتاج بعض العمليات إلى مراجعة. افتح السجل لمراجعة السبب قبل إعادة الإرسال.");
 		else if (!vault.state.queue.some((q) => !q.invoice && !q.resolved)) notice();
 	} catch (err) {

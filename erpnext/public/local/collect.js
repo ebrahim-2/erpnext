@@ -1,4 +1,4 @@
-import { withCurrency } from "./ledger.js";
+import { enqueue, withCurrency } from "./ledger.js";
 
 // Capture the original invoice balance and cash account. Only ERPNext can allocate and post.
 export function setupCollections({ vault, number, today, notice, tab, render, sync, currency, expired }) {
@@ -26,7 +26,18 @@ export function setupCollections({ vault, number, today, notice, tab, render, sy
 			: [];
 		cash.replaceChildren(...accounts.map((a) => new Option(a.name, a.name, false, a.name === account)));
 		const pending =
-			r && vault.state.queue.some((q) => !q.invoice && !q.resolved && q.body.against === r.name);
+			r &&
+			vault.state.queue.some(
+				(q) =>
+					!q.resolved &&
+					((!q.invoice && q.body.kind !== "payment" && q.body.against === r.name) ||
+						(q.body.task === "return" &&
+							q.body.trade === "sale" &&
+							!q.included &&
+							vault.state.queue.some(
+								(v) => v.invoice === r.name && v.body.operation === q.body.source
+							)))
+			);
 		button.disabled = !r || !accounts.length || pending;
 		el("remaining").textContent = r
 			? r.customer_name +
@@ -34,7 +45,7 @@ export function setupCollections({ vault, number, today, notice, tab, render, sy
 			  r.name +
 			  " · المتبقي حسب آخر تحديث · " +
 			  display(r.outstanding_amount, r.currency) +
-			  (pending ? " · يوجد قبض بانتظار المزامنة أو المراجعة" : "")
+			  (pending ? " · توجد عملية بانتظار المزامنة أو المراجعة" : "")
 			: "";
 	}
 
@@ -90,7 +101,7 @@ export function setupCollections({ vault, number, today, notice, tab, render, sy
 		};
 		button.disabled = true;
 		try {
-			await vault.commit((s) => s.queue.push({ body }), true);
+			await vault.commit((s) => enqueue(s, body, "collection"), true);
 		} catch {
 			button.disabled = false;
 			return notice("لم يُحفظ القبض. تحقّق من مساحة التخزين ثم أعد المحاولة.");

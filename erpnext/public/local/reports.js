@@ -73,8 +73,13 @@ export function setupReports({ vault, currency, row, el }) {
 			local.length !== eligible.length && "استُبعدت قيود محلية بعملة أو حساب غير متاح",
 			books.partial && "البيانات جزئية حسب صلاحياتك",
 			local.length && "تشمل التعديلات المحلية غير المثبتة في هذه النسخة",
-			queue.some((q) => (q.review || q.blocked) && !q.resolved && !q.invoice && q.body.kind) &&
-				"العمليات قيد المراجعة مستبعدة",
+			queue.some(
+				(q) =>
+					(q.review || q.blocked) &&
+					!q.resolved &&
+					!q.invoice &&
+					(q.body.kind || q.body.task === "return")
+			) && "العمليات قيد المراجعة مستبعدة",
 		]
 			.filter(Boolean)
 			.join(" · ");
@@ -99,8 +104,9 @@ export function setupReports({ vault, currency, row, el }) {
 				let change = 0n;
 				for (const q of local) {
 					const b = q.body.original ? originals.get(q.body.original) : q.body;
-					if (!b || b.kind !== kind || b.date !== books.as_of) continue;
-					change += (q.body.original ? -1n : 1n) * units(b.total || b.amount);
+					if (!b || (b.kind || b.trade) !== kind || b.date !== books.as_of) continue;
+					change +=
+						(q.body.original || q.body.task === "return" ? -1n : 1n) * units(b.total || b.amount);
 				}
 				if (!totals.size || change) totals.set(books.currency, totals.get(books.currency) || "0");
 				for (const [code, total] of totals) {
@@ -124,7 +130,11 @@ export function setupReports({ vault, currency, row, el }) {
 				...line,
 				date: q.body.date,
 				description: [
-					q.body.original ? "عكس قيد" : titles[q.body.kind],
+					q.body.task === "return"
+						? "مرتجع " + titles[q.body.trade]
+						: q.body.original
+						? "عكس قيد"
+						: titles[q.body.kind],
 					q.invoice || q.body.operation.slice(0, 8),
 					q.invoice ? "تمت المزامنة" : "محلي",
 				].join(" · "),

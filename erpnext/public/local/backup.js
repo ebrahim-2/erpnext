@@ -1,3 +1,7 @@
+import { validateReturn } from "./returns.js";
+import { validateCashCount } from "./cash_count.js";
+import { validateInventory } from "./inventory.js";
+import { validateMaster, resolveMasterRefs } from "./masters.js";
 import { validate, setDependencies } from "./ledger.js";
 import { openBackup } from "./vault.js";
 
@@ -12,6 +16,20 @@ function text(value) {
 }
 
 function valid(body) {
+	if (body?.task) {
+		if (body.kind || !uuid.test(body.operation) || ![body.actor, body.company, body.currency].every(text))
+			return false;
+		try {
+			if (body.task === "return") validateReturn(body);
+			else if (body.task === "cash_count") validateCashCount(body);
+			else if (body.task === "master") validateMaster(body);
+			else if (body.task === "inventory") validateInventory(body);
+			else return false;
+			return true;
+		} catch {
+			return false;
+		}
+	}
 	if (body?.kind) {
 		try {
 			validate(body);
@@ -60,6 +78,10 @@ export async function restorePending(vault, file, passphrase) {
 		const existing = new Map(queue.map(({ body }) => [body.operation, body]));
 		for (const body of pending) {
 			if (body.actor !== data.user || body.company !== data.company) throw new Error("identity");
+			if (body.task && body.task !== "cash_count" && body.currency !== data.currency)
+				throw new Error("identity");
+			if (body.task === "return") validateReturn(body, data.books?.precision);
+			resolveMasterRefs({ data, queue }, body);
 			const known = existing.get(body.operation);
 			if (known) {
 				if (JSON.stringify(known) !== JSON.stringify(body)) throw new Error("conflict");

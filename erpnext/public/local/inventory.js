@@ -1,0 +1,592 @@
+import { translatedMasterRef } from "./masters.js";
+import { enqueue, money, units, withCurrency } from "./ledger.js";
+
+const actions = {
+	transfer: "تحويل بين مستودعين",
+	receipt: "إضافة للمخزون",
+	issue: "صرف أو إتلاف",
+	count: "جرد وتسوية",
+};
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const decimal = /^\d{1,12}(?:\.\d{1,6})?$/;
+const scale = 1000000n;
+const format = (n) => money(n).replace(/\.?0+$/, "");
+const needsRate = (action, before) => action === "receipt" || (action === "count" && before === 0n);
+const title = (item) =>
+	item.local
+		? [item.item_name, item.code, "محلي"].filter(Boolean).join(" · ")
+		: item.item_name === item.name
+		? item.name
+		: item.item_name + " · " + item.name;
+const unitName = (item, name) => item?.units.find((r) => r.unit === name)?.label || name;
+const key = (item, warehouse) => JSON.stringify([item, warehouse]);
+
+function check(ok, reason = "راجع بيانات حركة المخزون.") {
+	if (!ok) throw new RangeError(reason);
+}
+
+// Stock stays in the item's base unit. Refuse a conversion that would silently round the result.
+function quantity(b) {
+	const raw = units(b.qty) * units(b.factor);
+	check(raw % scale === 0n, "تحتاج هذه الكمية إلى تقريب. أدخل الكمية بوحدة المخزون.");
+	return raw / scale;
+}
+
+export function validateInventory(b) {
+	check(b?.task === "inventory" && Object.hasOwn(actions, b.action));
+	const fields = [
+		"task",
+		"action",
+		"actor",
+		"company",
+		"currency",
+		"operation",
+		"date",
+		"item",
+		"warehouse",
+		"unit",
+		"qty",
+		"factor",
+		"before",
+	];
+	if (b.action === "transfer") fields.push("target", "target_before");
+	check(typeof b.before === "string" && decimal.test(b.before), "راجع رصيد المستودع.");
+	const before = units(b.before);
+	if (needsRate(b.action, before)) fields.push("rate");
+	if (Object.hasOwn(b, "reason")) fields.push("reason");
+	check(
+		Object.keys(b).length === fields.length &&
+			fields.every((k) => typeof b[k] === "string" && b[k].trim() && b[k].length <= 255)
+	);
+	check(uuid.test(b.operation) && /^\d{4}-\d\d-\d\d$/.test(b.date) && /^[A-Z]{3}$/.test(b.currency));
+	check(!b.reason || (b.reason.length <= 240 && !/[<>]/.test(b.reason)), "اكتب البيان دون وسوم.");
+	check(
+		decimal.test(b.factor) && units(b.factor) > 0n && decimal.test(b.qty),
+		"أدخل كمية صحيحة دون فواصل الآلاف."
+	);
+	const qty = quantity(b);
+	check(decimal.test(format(qty)), "الكمية كبيرة جدًا.");
+	if (b.action === "count") {
+		check(units(b.factor) === scale, "أدخل الجرد بوحدة المخزون.");
+		check(before !== qty, "الكمية الفعلية مطابقة للرصيد. لا حاجة للتسوية.");
+	} else check(qty > 0n, "أدخل كمية أكبر من صفر.");
+	if (b.action === "transfer")
+		check(b.target !== b.warehouse && decimal.test(b.target_before), "اختر مستودعًا آخر.");
+	if (b.action === "issue" || b.action === "transfer")
+		check(qty <= before, "الكمية أكبر من رصيد المستودع.");
+	if (b.action === "receipt" || b.action === "transfer")
+		check(
+			decimal.test(format(qty + (b.action === "transfer" ? units(b.target_before) : before))),
+			"الرصيد بعد الحركة كبير جدًا."
+		);
+	if (b.rate) check(decimal.test(b.rate) && units(b.rate) > 0n, "أدخل تكلفة وحدة المخزون.");
+	return true;
+}
+
+export function inventoryLabel(b, inventory) {
+	const item = inventory?.items.find((i) => i.name === b.item);
+	return [
+		actions[b.action],
+		item ? title(item) : b.item,
+		b.qty + " " + unitName(item, b.unit),
+		b.warehouse,
+		b.target && "إلى " + b.target,
+		b.reason,
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+function movements(b) {
+	const qty = quantity(b),
+		before = units(b.before);
+	const after = b.action === "count" ? qty : b.action === "receipt" ? before + qty : before - qty;
+	const rows = [{ warehouse: b.warehouse, before, after }];
+	if (b.action === "transfer") {
+		const target = units(b.target_before);
+		rows.push({ warehouse: b.target, before: target, after: target + qty });
+	}
+	return rows;
+}
+
+// Keep acknowledged moves in the projection until the corresponding snapshot arrives.
+// Never apply a count or an issue on top of a balance different from the one reviewed.
+function projection({ data, queue }) {
+	const result = new Map();
+	for (const r of data.inventory.balances) {
+		const exact = decimal.test(r.qty);
+		const qty = exact ? units(r.qty) : 0n;
+		result.set(key(r.item, r.warehouse), { confirmed: qty, qty, conflict: !exact });
+	}
+	const get = (item, warehouse) => result.get(key(item, warehouse)) || { confirmed: 0n, qty: 0n };
+	for (const q of queue) {
+		if (q.body.task !== "inventory" || q.included || q.resolved) continue;
+		const rows = movements(q.body);
+		const conflict =
+			q.review ||
+			q.blocked ||
+			rows.some((r) => {
+				const current = get(q.body.item, r.warehouse);
+				return current.conflict || current.qty !== r.before;
+			});
+		for (const r of rows) {
+			const current = get(q.body.item, r.warehouse);
+			result.set(
+				key(q.body.item, r.warehouse),
+				conflict ? { ...current, conflict } : { ...current, qty: r.after, pending: true }
+			);
+		}
+	}
+	return get;
+}
+
+// A tracked item created here starts at zero. Hold its moves behind its
+// creation receipt and keep server-provided snapshot hashes intact.
+export function stockCatalog({ data, queue }) {
+	const stock = data.inventory;
+	if (!stock || !data.masters?.item) return stock;
+	const added = [];
+	for (const q of queue) {
+		const b = q.body;
+		if (b.task !== "master" || b.action !== "item" || !b.tracked || q.included || q.resolved || q.review)
+			continue;
+		const unit = data.masters.item.units.find((r) => r.name === b.unit);
+		if (!unit) continue;
+		const name = q.invoice || "محلي-" + b.operation;
+		if (stock.items.some((i) => i.name === name)) continue;
+		added.push({
+			name,
+			item_name: b.title,
+			local: !q.invoice,
+			code: b.code,
+			stock_uom: b.unit,
+			units: [{ unit: b.unit, label: unit.label, factor: "1", whole: unit.whole ?? true }],
+			barcodes: b.barcode ? [{ barcode: b.barcode, unit: b.unit }] : [],
+		});
+	}
+	return added.length ? { ...stock, items: [...added, ...stock.items] } : stock;
+}
+
+function allowed(stock) {
+	if (!stock) return [];
+	const options = [];
+	if (stock.can_move) {
+		if (stock.warehouses.length > 1) options.push("transfer");
+		options.push("receipt", "issue");
+	}
+	if (stock.can_count) options.push("count");
+	return options;
+}
+
+function verify(state, b, today) {
+	validateInventory(b);
+	const { data } = state,
+		stock = stockCatalog(state);
+	check(
+		allowed(stock).includes(b.action) &&
+			b.date === today() &&
+			data.currency === b.currency &&
+			b.company === data.company &&
+			b.actor === data.user,
+		"تحقّق من التاريخ والصلاحيات والعملة."
+	);
+	const item = stock.items.find((r) => r.name === b.item);
+	const unit = item?.units.find((r) => r.unit === b.unit);
+	check(
+		unit && units(unit.factor) === units(b.factor) && (b.action !== "count" || b.unit === item.stock_uom),
+		"تغيّرت وحدة الصنف. أعد اختياره."
+	);
+	const qty = quantity(b);
+	check(
+		!(unit.whole && units(b.qty) % scale) &&
+			!(item.units.find((r) => r.unit === item.stock_uom)?.whole && qty % scale),
+		"تتطلب هذه الوحدة عددًا صحيحًا."
+	);
+	const step = 10n ** BigInt(Math.max(0, 6 - (stock.precision ?? 6)));
+	check(qty % step === 0n && units(b.qty) % step === 0n, "عدد المنازل العشرية أكبر من دقة المخزون.");
+	const get = projection(state);
+	for (const r of movements(b)) {
+		const current = get(b.item, r.warehouse);
+		check(!current.conflict, "راجع رصيد هذا الصنف في السجل والنظام قبل تسجيل حركة جديدة.");
+		check(
+			stock.warehouses.includes(r.warehouse) && r.before === current.qty,
+			"تغيّر الرصيد. راجع الحركة من جديد."
+		);
+	}
+}
+
+function add(parent, tag, text = "") {
+	const node = document.createElement(tag);
+	node.textContent = text;
+	parent.append(node);
+	return node;
+}
+function field(parent, label, name, tag = "input") {
+	const control = add(add(parent, "label", label), tag);
+	control.name = name;
+	control.autocomplete = "off";
+	control.required = true;
+	return control;
+}
+function show(field, visible) {
+	field.disabled = field.parentNode.hidden = !visible;
+}
+function options(field, values, initial = "", prompt = "اختر") {
+	const list = [new Option(prompt, "")];
+	for (const value of values)
+		list.push(Array.isArray(value) ? new Option(value[1], value[0]) : new Option(value, value));
+	field.replaceChildren(...list);
+	field.value = initial;
+	if (field.selectedIndex < 0) field.value = "";
+}
+
+export function setupInventory({
+	vault,
+	el,
+	row,
+	today,
+	number,
+	notice,
+	render,
+	sync,
+	expired,
+	tab,
+	currency = {},
+}) {
+	const panel = el("inventory");
+	const link = document.querySelector('[data-tab="inventory"]');
+	add(panel, "h2", "رصيد المخزون وحركاته");
+	const info = add(panel, "p");
+	const form = add(panel, "form");
+	const warehouse = field(form, "المستودع", "warehouse", "select");
+	const item = field(form, "الصنف", "item");
+	item.placeholder = "الاسم أو الرمز أو الباركود";
+	item.maxLength = 255;
+	item.enterKeyHint = "search";
+	const results = add(form, "div");
+	results.setAttribute("aria-live", "polite");
+	const action = field(form, "الحركة", "action", "select");
+	const target = field(form, "إلى مستودع", "target", "select");
+	const dest = add(form, "small");
+	const unit = field(form, "الوحدة", "unit", "select");
+	const conversion = add(form, "small");
+	const qty = field(form, "الكمية", "qty");
+	const rate = field(form, "التكلفة", "rate");
+	for (const field of [qty, rate]) {
+		field.inputMode = "decimal";
+		field.maxLength = 19;
+	}
+	const reason = field(form, "البيان", "reason");
+	reason.maxLength = 240;
+	reason.setAttribute("list", "inventoryReasons");
+	const reasons = add(form, "datalist");
+	reasons.id = "inventoryReasons";
+	for (const text of ["تالف", "منتهي الصلاحية", "استخدام داخلي"]) reasons.append(new Option(text, text));
+	const warning = add(form, "p");
+	const review = add(form, "button", "مراجعة الحركة");
+	review.className = "primary";
+	const preview = add(form, "div");
+	preview.hidden = true;
+	const details = add(preview, "div");
+	const save = add(preview, "button", "تأكيد الحركة");
+	save.type = "button";
+	save.className = "primary";
+	const error = add(form, "p");
+	error.setAttribute("role", "alert");
+	const recent = add(panel, "div");
+	let get, selected, candidate;
+	const inventory = () => stockCatalog(vault.state);
+	const label = () => unitName(selected, selected.stock_uom);
+	const currencyName = () => currency[vault.state.data.currency] || vault.state.data.currency;
+
+	function resetReview() {
+		candidate = null;
+		error.textContent = "";
+		preview.hidden = true;
+		review.hidden = action.disabled || !action.value;
+	}
+
+	function position(r, location) {
+		const current = get(r.name, location);
+		const uom = " " + unitName(r, r.stock_uom);
+		if (current.conflict) return "الرصيد يحتاج إلى مراجعة";
+		return (
+			"الرصيد " +
+			format(current.qty) +
+			uom +
+			(current.pending ? " · آخر رصيد مؤكد " + format(current.confirmed) + uom : "")
+		);
+	}
+
+	function choose(r) {
+		item.value = r.local ? r.code || r.barcode || r.item_name : r.name;
+		item.dispatchEvent(new Event("input", { bubbles: true }));
+		if (!action.disabled) action.focus();
+	}
+
+	function lookup() {
+		const stock = inventory();
+		const query = item.value.trim();
+		const barcode = number(query);
+		const exact = query
+			? stock.items.filter(
+					(r) =>
+						r.name === query ||
+						r.code === query ||
+						r.item_name === query ||
+						r.barcodes.some((b) => b.barcode === barcode)
+			  )
+			: [];
+		const previous = selected;
+		selected = exact.length === 1 ? exact[0] : null;
+		results.replaceChildren();
+		if (!warehouse.value) {
+			results.textContent = "اختر المستودع لعرض الرصيد.";
+			return;
+		}
+		if (exact.length > 1)
+			add(results, "small", "تطابق البحث مع أكثر من صنف. استخدم رمزًا فريدًا أو باركودًا آخر.");
+		const term = query.toLowerCase();
+		const matches = selected
+			? [selected]
+			: stock.items.filter(
+					(r) =>
+						title(r).toLowerCase().includes(term) ||
+						r.barcodes.some((b) => b.barcode.includes(barcode))
+			  );
+		if (!selected)
+			matches.sort(
+				(a, b) =>
+					Number(get(b.name, warehouse.value).qty > 0n) -
+					Number(get(a.name, warehouse.value).qty > 0n)
+			);
+		for (const r of matches.slice(0, 10)) {
+			const entry = row(results, title(r), position(r, warehouse.value));
+			const pick = add(entry, "button", selected ? "تغيير" : "اختيار");
+			pick.type = "button";
+			pick.dataset.inventoryPick = "";
+			pick.onclick = () => {
+				if (!selected) return choose(r);
+				item.value = "";
+				item.dispatchEvent(new Event("input", { bubbles: true }));
+				item.focus();
+			};
+		}
+		if (!matches.length) add(results, "small", "لم نجد هذا الصنف في النسخة المحلية.");
+		if (matches.length > 10) add(results, "small", "تظهر أول ١٠ نتائج. اكتب لتضييق البحث.");
+		if (translatedMasterRef(vault.state, previous?.name) !== selected?.name)
+			qty.value = rate.value = reason.value = "";
+		const modes = allowed(stock);
+		show(action, Boolean(selected && modes.length));
+		if (!action.disabled && selected) {
+			const barcodeUnit = selected.barcodes.find((r) => r.barcode === barcode)?.unit;
+			const preferred =
+				(translatedMasterRef(vault.state, previous?.name) === selected.name && unit.value) ||
+				barcodeUnit ||
+				selected.stock_uom;
+			options(
+				unit,
+				selected.units.map((r) => [r.unit, r.label || r.unit]),
+				preferred
+			);
+		}
+	}
+	function updateFields() {
+		const location = warehouse.value;
+		show(action, Boolean(selected && location && allowed(inventory()).length));
+		const mode = !action.disabled && action.value;
+		const count = mode === "count";
+		show(target, mode === "transfer");
+		dest.textContent = !target.disabled && target.value ? position(selected, target.value) : "";
+		show(unit, mode && !count);
+		show(qty, mode);
+		show(rate, mode && needsRate(mode, get(selected.name, location).qty));
+		show(reason, mode);
+		reason.required = mode === "issue";
+		reason.placeholder = reason.required ? "سبب الصرف، مثل تالف أو منتهي الصلاحية" : "اختياري";
+		conversion.textContent = warning.textContent = "";
+		if (!mode) return;
+		const chosen = selected.units.find((r) => r.unit === unit.value);
+		if (!count && chosen && chosen.unit !== selected.stock_uom)
+			conversion.textContent =
+				"كل " + (chosen.label || chosen.unit) + " = " + chosen.factor + " " + label();
+		qty.parentNode.firstChild.textContent = count
+			? "الكمية الفعلية بعد الجرد (" + label() + ")"
+			: "الكمية";
+		rate.parentNode.firstChild.textContent = "تكلفة الوحدة (" + label() + ") · " + currencyName();
+		warning.textContent = count
+			? "أدخل كامل الكمية الموجودة، لا الفرق. يجب مزامنة الجرد اليوم."
+			: "هذه حركة مخزون مستقلة. لا تسجّلها مرة أخرى في فاتورة تحدّث المخزون.";
+	}
+	function refresh() {
+		const stock = inventory();
+		link.hidden = !stock;
+		if (!stock) {
+			if (!panel.hidden) tab("history");
+			return;
+		}
+		get = projection(vault.state);
+		info.textContent =
+			"تشمل الأرصدة حركات هذا الجهاز بانتظار الاعتماد، وقد تشمل كميات محجوزة." +
+			(stock.limited ? " النسخة المحلية لا تشمل كل الأصناف أو المستودعات." : "");
+		const list = stock.warehouses;
+		options(warehouse, list, warehouse.value || (list.length === 1 ? list[0] : ""));
+		options(
+			target,
+			list.filter((w) => w !== warehouse.value),
+			target.value
+		);
+		options(
+			action,
+			allowed(stock).map((k) => [k, actions[k]]),
+			action.value
+		);
+		lookup();
+		updateFields();
+		if (candidate) {
+			try {
+				verify(vault.state, candidate, today);
+			} catch (err) {
+				resetReview();
+				error.textContent = err.message;
+			}
+		} else review.hidden = action.disabled || !action.value;
+		recent.replaceChildren();
+		const history = vault.state.queue
+			.filter((q) => q.body.task === "inventory")
+			.slice(-5)
+			.reverse();
+		if (history.length) add(recent, "h2", "آخر الحركات على هذا الجهاز");
+		for (const q of history) {
+			const status = q.resolved
+				? "عولجت يدويًا"
+				: q.review || q.blocked
+				? "راجع السجل"
+				: q.invoice
+				? "معتمدة"
+				: "بانتظار المزامنة";
+			row(
+				recent,
+				inventoryLabel(q.body, stock),
+				q.body.date + " · " + (q.invoice || q.body.operation.slice(0, 8)),
+				status,
+				q.invoice ? "accepted" : q.review || q.blocked ? "review" : "pending"
+			);
+		}
+	}
+	function clear() {
+		const current = warehouse.value;
+		form.reset();
+		warehouse.value = current;
+		resetReview();
+		refresh();
+	}
+
+	warehouse.onchange = () => {
+		options(
+			target,
+			inventory().warehouses.filter((w) => w !== warehouse.value)
+		);
+		lookup();
+		updateFields();
+	};
+	item.oninput = () => {
+		unit.value = "";
+		lookup();
+		updateFields();
+	};
+	item.onkeydown = (event) => {
+		if (event.key !== "Enter") return;
+		event.preventDefault();
+		if (selected && !action.disabled) action.focus();
+		else if (!warehouse.value) warehouse.focus();
+	};
+	action.onchange = () => {
+		qty.value = rate.value = reason.value = "";
+		updateFields();
+	};
+	unit.onchange = target.onchange = updateFields;
+	form.oninput = form.onchange = resetReview;
+
+	form.onsubmit = (event) => {
+		event.preventDefault();
+		if (review.hidden || expired()) return;
+		try {
+			const { data } = vault.state;
+			const chosen = selected.units.find(
+				(r) => r.unit === (action.value === "count" ? selected.stock_uom : unit.value)
+			);
+			check(chosen, "اختر الوحدة.");
+			const b = {
+				task: "inventory",
+				action: action.value,
+				operation: crypto.randomUUID(),
+				actor: data.user,
+				company: data.company,
+				currency: data.currency,
+				date: today(),
+				item: selected.name,
+				warehouse: warehouse.value,
+				before: format(get(selected.name, warehouse.value).qty),
+				unit: chosen.unit,
+				factor: String(chosen.factor),
+				qty: number(qty.value),
+			};
+			if (!target.disabled) {
+				b.target = target.value;
+				b.target_before = format(get(selected.name, target.value).qty);
+			}
+			if (!rate.disabled) b.rate = number(rate.value);
+			if (reason.required || reason.value.trim()) b.reason = reason.value.trim();
+			verify(vault.state, b, today);
+			details.replaceChildren();
+			add(details, "h2", "مراجعة الحركة");
+			add(details, "p", inventoryLabel(b, inventory()));
+			for (const r of movements(b)) {
+				row(
+					details,
+					r.warehouse,
+					"قبل الحركة " + format(r.before) + " " + label(),
+					"بعد الحركة " + format(r.after) + " " + label()
+				);
+			}
+			if (b.rate) add(details, "p", "تكلفة الوحدة " + withCurrency(b.rate, currencyName()));
+			add(
+				details,
+				"p",
+				"يتغيّر الرصيد المحلي عند التأكيد. تُعتمد الحركة في النظام عند المزامنة بعد التحقّق من الرصيد والصلاحيات."
+			);
+			error.textContent = "";
+			candidate = b;
+			review.hidden = true;
+			preview.hidden = false;
+			details.scrollIntoView({ block: "nearest" });
+		} catch (err) {
+			error.textContent = err instanceof RangeError ? err.message : "راجع بيانات الحركة.";
+		}
+	};
+	save.onclick = async () => {
+		if (!candidate || form.inert || expired()) return;
+		const body = candidate;
+		form.inert = true;
+		try {
+			await vault.commit((s) => {
+				verify(s, body, today);
+				enqueue(s, body, "inventory");
+			}, true);
+		} catch (err) {
+			resetReview();
+			error.textContent =
+				err instanceof RangeError ? err.message : "تعذّر الحفظ على الجهاز. تحقّق من المساحة المتاحة.";
+			return;
+		} finally {
+			form.inert = false;
+		}
+		clear();
+		render();
+		notice("حُفظت الحركة على الجهاز. تابع الاعتماد في السجل.");
+		item.focus();
+		sync();
+	};
+	return { render: refresh, clear };
+}

@@ -1,3 +1,4 @@
+import { masterDependency, resolveMasterRefs } from "./masters.js";
 // Device journal. Keep decimal strings in storage and integer millionths in memory.
 // Never use browser floating point for debit/credit arithmetic.
 export const titles = {
@@ -58,6 +59,13 @@ function line(account, debit, credit, party_type = "", party = "") {
 	return { account, debit, credit, party_type, party };
 }
 export function entries(body) {
+	if (body.task === "return") {
+		return entries({ ...body, task: undefined, kind: body.trade }).map((r) => ({
+			...r,
+			debit: r.credit,
+			credit: r.debit,
+		}));
+	}
 	if (body.original) return body.reversing.map((r) => ({ ...r, debit: r.credit, credit: r.debit }));
 	if (body.kind === "journal") return body.lines;
 	if (body.kind === "collection")
@@ -141,7 +149,9 @@ export function validate(body, precision = 6) {
 	return debit;
 }
 export function active(q) {
-	return Boolean(q.body.kind && !q.included && !q.review && !q.resolved && !q.blocked);
+	return Boolean(
+		(q.body.kind || q.body.task === "return") && !q.included && !q.review && !q.resolved && !q.blocked
+	);
 }
 // Whitelist the method and arguments even for locally restored requests.
 export function request(body) {
@@ -181,14 +191,39 @@ export function request(body) {
 	}
 	throw new Error("kind");
 }
+export function enqueue(state, body, form) {
+	const queued = structuredClone(body);
+	resolveMasterRefs(state, queued);
+	state.queue.push({ body: queued, created: Date.now() });
+	if (form) delete state.forms?.[form];
+	setDependencies(state.queue);
+}
+
 export function dependency(q, queue) {
+	const master = masterDependency(q.body, queue);
+	if (master) return master;
+	if (q.body.task === "inventory") {
+		// Preserve ordering only where two operations affect the same bin.
+		const { warehouse, target, item } = q.body;
+		const affected = new Set([warehouse]);
+		if (target) affected.add(target);
+		for (const r of queue) {
+			if (r.body.operation === q.body.operation) break;
+			if (r.invoice || r.resolved || r.body.task !== "inventory" || r.body.item !== item) continue;
+			if (affected.has(r.body.warehouse) || affected.has(r.body.target)) return r;
+		}
+		return null;
+	}
+	if (q.body.task === "master") return null;
+	if (q.body.task === "cash_count")
+		return queue.find((r) => !r.invoice && q.body.depends.includes(r.body.operation));
 	const ref = q.body.original || q.body.source;
 	// Parents already acknowledged on another device may be absent after a restore.
 	return ref && queue.find((r) => r.body.operation === ref && !r.invoice);
 }
 export function setDependencies(queue) {
 	for (const q of queue) {
-		if (!q.body.kind || q.invoice) continue;
+		if (q.invoice || q.resolved) continue;
 		const parent = dependency(q, queue);
 		q.blocked = Boolean(parent && (parent.review || parent.resolved || parent.blocked));
 	}
@@ -196,7 +231,7 @@ export function setDependencies(queue) {
 export function updateSnapshot(state, data) {
 	const confirmed = new Set(data.confirmed || []);
 	for (const q of state.queue)
-		if (q.body.kind) q.included = Boolean(q.invoice || confirmed.has(q.body.operation));
+		if (q.body.kind || q.body.task) q.included = Boolean(q.invoice || confirmed.has(q.body.operation));
 	state.data = data;
 	state.updated = Date.now();
 }

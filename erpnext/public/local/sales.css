@@ -56,13 +56,18 @@ nav button{white-space:normal;line-height:1.3}
 #posting fieldset{border:0;border-top:1px solid #dce7e3;margin:18px 0 0;padding:0;min-width:0}
 #posting .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .pair label,#posting select,#ledger select{min-width:0;max-width:100%}
-#posting button[type=button],#backToForm{margin-top:10px}
-#inputError,#postError{color:#a13320}
-#confirmPosting{border:1px solid #dce7e3;border-radius:16px;padding:20px;color:inherit;width:min(92%,490px);max-height:90dvh;overflow-wrap:anywhere}
-#confirmPosting::backdrop{background:#142f2e66}
+#posting button[type=button],#backToForm,#backFromReturn{margin-top:10px}
+#inputError,#postError,#returnError{color:#a13320}
+#confirmPosting,#confirmReturn{border:1px solid #dce7e3;border-radius:16px;padding:20px;color:inherit;width:min(92%,490px);max-height:90dvh;overflow-wrap:anywhere}
+#confirmPosting::backdrop,#confirmReturn::backdrop{background:#142f2e66}
 #ledger,.entry,#postFields,.entry>div{min-width:0;overflow-wrap:anywhere}
 #outbox .entry{flex-wrap:wrap}
 #outbox .entry>div:first-child{flex:1 1 54%}
 #outbox .entry>div:last-child:not(:first-child){display:flex;flex-wrap:wrap;gap:6px}
 @media(max-width:365px){nav svg{display:none}nav button{font-size:13px;padding:6px 2px}}
 @media print{body{background:white}header,nav,.summary,footer,#account,#notice,button,#ledger label{display:none!important}section{border:0;box-shadow:none}.entry{break-inside:avoid}}
+#resume{display:grid;grid-template-columns:1fr auto;gap:6px;margin-bottom:14px}
+#resume button{font-size:14px;padding:6px 10px}
+#draftStatus{margin:0 0 6px}
+#inventory,#masters,#inventory fieldset,#masters fieldset,.entry>div{min-width:0;overflow-wrap:anywhere}
+#inventory select,#masters select{max-width:100%}

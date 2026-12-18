@@ -50,8 +50,18 @@
 <button data-tab="sale" aria-pressed="true"><svg><use href="marks.svg#icon-plus"/></svg>مسودة بيع</button>
 			<button data-tab="collection" hidden>مسودة قبض</button>
 			<button data-tab="history"><svg><use href="marks.svg#icon-receipt"/></svg>السجل <span id="count"></span></button>
+			<button data-tab="cashCount" hidden>جرد الصندوق</button>
+			<button data-tab="inventory" hidden>المخزون</button>
+			<button data-tab="masters" hidden>إضافة للدليل</button>
 			<button data-tab="catalog"><svg><use href="marks.svg#icon-book-open"/></svg>الدليل</button>
 		</nav>
+		<div id="drafts" hidden>
+			<p id="draftStatus" role="status"></p>
+			<div id="resume"></div>
+		</div>
+		<section id="cashCount" hidden></section>
+		<section id="inventory" hidden></section>
+		<section id="masters" hidden></section>
 		<section id="posting" hidden>
 <h2>ترحيل محاسبي</h2>
 <small id="postingInfo"></small>
@@ -102,7 +112,7 @@
 			<h2>على هذا الجهاز</h2><div id="outbox"></div>
 			<details id="backups">
 				<summary>نسخ العمليات المعلّقة واستعادتها</summary>
-				<p>تضم النسخة المشفّرة المسودات والقيود التي لم تُزامن فقط. احتفظ بها خارج الجهاز واحفظ عبارة مرور الملف في مكان آمن.</p>
+				<p>تضم النسخة المشفّرة العمليات المحفوظة التي لم تُزامن فقط. لا تشمل النماذج غير المكتملة. احتفظ بها خارج الجهاز واحفظ عبارة مرور الملف في مكان آمن.</p>
 				<button id="exportPending" type="button">تنزيل نسخة احتياطية</button>
 				<form id="importPending">
 					<p>للاستعادة على جهاز جديد، جهّز ملف عمل على الموقع نفسه للحساب والشركة نفسيهما، ثم افتح النسخة هنا.</p>
@@ -115,7 +125,7 @@
 			<h2>آخر الفواتير في النظام</h2><div id="recent"></div>
 		</section>
 		<section id="catalog" hidden>
-			<label>بحث في الدليل<input id="find" type="search" placeholder="اسم العميل أو الصنف أو رمزه"></label>
+			<label>بحث في الدليل<input id="find" type="search" placeholder="اسم العميل أو المورّد أو الصنف أو الباركود"></label>
 			<div id="results"></div>
 		</section>
 		<p id="limit" hidden>يشمل الدليل آخر ١٠٠٠ عميل و٢٠٠٠ صنف حسب آخر تعديل.</p>
