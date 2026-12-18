@@ -1,3 +1,8 @@
+import { ruleFor } from "./approval.js";
+import { estimatedMovement } from "./valuation.js";
+import { translatedBatchRef } from "./tracking.js";
+import { settlementForm, verifySettlement } from "./settlement.js";
+import { taxFields, taxTotal, taxAmounts } from "./taxes.js";
 import { trackingFields, trackingLabel } from "./tracking.js";
 import { stockCatalog, invoiceStock, verifyInvoiceStock } from "./inventory.js";
 import { capture, refill } from "./recovery.js";
@@ -14,7 +19,6 @@ import {
 	titles,
 	validate,
 	units,
-	product,
 	money,
 	routes,
 	withCurrency,
@@ -39,6 +43,8 @@ const journalTypes = new Set([
 ]);
 const modes = {
 	...titles,
+	settleCustomer: "قبض بعدة عملات",
+	settleSupplier: "دفع بعدة عملات",
 	expense: "تسجيل مصروف",
 	transfer: "تحويل بين صندوقين أو حسابين",
 	advance: "قبض من عميل على الحساب",
@@ -104,6 +110,12 @@ export function setupPosting({
 	const display = (value) =>
 		withCurrency(money(value, books().precision), currency[books().currency] || books().currency);
 	function displayTrade(b) {
+		if (b.settlement)
+			return (
+				display(units(b.settlement.total)) +
+				" · " +
+				withCurrency(b.amount, currency[b.settlement.currency] || b.settlement.currency)
+			);
 		return b.fx
 			? withCurrency(b.total, currency[b.currency] || b.currency) +
 					" · " +
@@ -118,12 +130,16 @@ export function setupPosting({
 		const side = debit ? "مدين " : "دائن ";
 		return (
 			side +
-			(body.fx ? display(units(raw)) : money(units(raw), books().precision)) +
+			(body.fx || body.settlement ? display(units(raw)) : money(units(raw), books().precision)) +
+			(line.account_currency && line.account_currency !== books().currency
+				? " · " +
+				  withCurrency(line.account_amount, currency[line.account_currency] || line.account_currency)
+				: "") +
 			(foreign ? " · " + withCurrency(body.total, currency[body.currency] || body.currency) : "")
 		);
 	}
 	function canCancel(q, state = vault.state) {
-		if (!q) return false;
+		if (!q || q.hold || q.body.settlement) return false;
 		const b = q.body;
 		if (!["sale", "purchase"].includes(b.kind)) return true;
 		if (
@@ -173,7 +189,7 @@ export function setupPosting({
 					?.body.operation;
 			const relevant = queue.filter(
 				(q) =>
-					!q.included &&
+					(!q.included || q.hold) &&
 					!q.resolved &&
 					(q.body.kind || q.body.task || !q.invoice) &&
 					((r.against &&
@@ -427,12 +443,14 @@ export function setupPosting({
 		rateInput.disabled = true;
 		const items = sale ? directory().items : directory().buy_items;
 		const stockData = vault.state.data.inventory;
-		const warehouses = stockData?.can_move
-			? stockData.warehouses.filter(
-					(w) =>
-						!books().perpetual || ((sale || defaults.expense) && books().warehouse_accounts?.[w])
-			  )
-			: [];
+		const warehouses =
+			stockData?.can_invoice ?? stockData?.can_move
+				? stockData.warehouses.filter(
+						(w) =>
+							!books().perpetual ||
+							((sale || defaults.expense) && books().warehouse_accounts?.[w])
+				  )
+				: [];
 		let warehouse;
 		const selectedWarehouse = () => warehouse?.value || "";
 		const rows = add(panel, "div");
@@ -518,10 +536,11 @@ export function setupPosting({
 				estimate();
 			};
 		}
+		const readTax = taxFields(panel, vault, sale, field, number);
 		add(
 			panel,
 			"p",
-			"فاتورة آجلة بالسعر النهائي دون ضرائب أو خصومات إضافية. " +
+			"فاتورة آجلة. " +
 				(warehouses.length
 					? "اختر المستودع لتحديث المخزون بالفاتورة نفسها. لا تسجّل الحركة مرة أخرى."
 					: "لا تُحدّث هذه الفاتورة المخزون.")
@@ -531,7 +550,8 @@ export function setupPosting({
 			if (warehouse.selectedIndex < 0)
 				throw new RangeError("لم يعد المستودع متاحًا. اختر مستودعًا آخر أو اختر عدم تحديث المخزون.");
 			const lines = Array.from(rows.children, (r) => r.read());
-			const sum = lines.reduce((v, r) => v + product(r.qty, r.rate, books().precision), 0n);
+			const adjustment = readTax(lines);
+			const sum = taxTotal(lines, adjustment, books().precision);
 			const tracking = Object.fromEntries(
 				Array.from(rows.children, (r, i) => [lines[i].code, r.pick()]).filter(([, pick]) => pick)
 			);
@@ -551,6 +571,7 @@ export function setupPosting({
 			}
 			return {
 				...extras,
+				...(adjustment ? { adjustment } : {}),
 				party: party.value,
 				control: control.value,
 				lines,
@@ -616,13 +637,27 @@ export function setupPosting({
 	let read,
 		signature = "",
 		directoryVersion = "",
-		candidate;
+		candidate,
+		reviewedRule;
 	function build() {
 		panel.replaceChildren();
 		el("inputError").textContent = el("estimate").textContent = "";
 		const mode = selector.value;
 		if (!mode) return;
-		if (mode === "sale" || mode === "purchase") read = trade(mode === "sale");
+		if (mode.startsWith("settle"))
+			read = settlementForm({
+				panel,
+				vault,
+				field,
+				button,
+				add,
+				number,
+				date,
+				currency,
+				estimate,
+				pay: mode === "settleSupplier",
+			});
+		else if (mode === "sale" || mode === "purchase") read = trade(mode === "sale");
 		else if (["payment", "collection"].includes(mode)) read = receipt(mode === "payment");
 		else {
 			const lines = mode === "journal" ? journal() : simple(mode);
@@ -663,7 +698,8 @@ export function setupPosting({
 	}
 	function verify(b) {
 		const info = books(),
-			action = (b.original ? "cancel_" : "") + b.kind;
+			kind = b.settlement ? "journal" : b.kind,
+			action = (b.original ? "cancel_" : "") + kind;
 		if (
 			!info.permissions[action] ||
 			b.company !== vault.state.data.company ||
@@ -672,13 +708,14 @@ export function setupPosting({
 			b.date < info.from_date ||
 			b.date > today() ||
 			b.date > info.to_date ||
-			info.closed.some((c) => c.kind === b.kind && b.date >= c.from_date && b.date <= c.to_date)
+			info.closed.some((c) => c.kind === kind && b.date >= c.from_date && b.date <= c.to_date)
 		)
 			throw new RangeError("راجع الصلاحية وتاريخ الترحيل والفترة المحاسبية.");
 		if (b.original && !canCancel(vault.state.queue.find((q) => q.body.operation === b.original)))
 			throw new RangeError("تغيّر رصيد الفاتورة أو وُجدت عملية مرتبطة بها. راجع السجل.");
 		if (
 			!b.original &&
+			!b.settlement &&
 			["collection", "payment"].includes(b.kind) &&
 			!dues(b.kind === "payment").some(
 				(r) =>
@@ -690,6 +727,20 @@ export function setupPosting({
 			)
 		)
 			throw new RangeError("تغيّر الرصيد. أعد اختيار الفاتورة.");
+		if (b.adjustment && !b.original) {
+			const taxes = vault.state.data.taxes;
+			const { template, rows, precision, rounding, row_wise } = b.adjustment;
+			const selected = taxes?.[b.kind]?.find((t) => t.name === template);
+			if (
+				!taxes ||
+				precision !== taxes.precision ||
+				rounding !== taxes.rounding ||
+				row_wise !== taxes.row_wise ||
+				(template && JSON.stringify(selected?.rows) !== JSON.stringify(rows))
+			)
+				throw new RangeError("تغيّر قالب الضريبة أو إعدادات التقريب. راجع الفاتورة.");
+		}
+		if (b.settlement) verifySettlement(vault.state, b);
 		const total = validate(b, info.precision);
 		const fx = vault.state.data.fx;
 		const currentParty =
@@ -722,7 +773,11 @@ export function setupPosting({
 		for (const q of vault.state.queue.filter(active))
 			for (const l of entries(q.body)) if (changes.has(l.account)) accumulate(q.body, l);
 		for (const [name, delta] of changes) {
-			const a = [...info.accounts, ...(fx?.accounts || [])].find((r) => r.name === name);
+			const a = [
+				...info.accounts,
+				...(fx?.accounts || []),
+				...(vault.state.data.settlement?.accounts || []),
+			].find((r) => r.name === name);
 			if (!a) throw new RangeError("تحقّق من صلاحية الحساب وعملته.");
 			const balance = units(a.balance) + delta;
 			if (
@@ -737,9 +792,13 @@ export function setupPosting({
 		if (expired()) return;
 		const total = verify(b);
 		candidate = b;
+		reviewedRule = ruleFor(b, vault.state.data) ?? null;
 		el("postError").textContent = "";
 		el("previewTitle").textContent =
-			(b.original ? "عكس " : "") + titles[b.kind] + " · " + (b.fx ? displayTrade(b) : display(total));
+			(b.original ? "عكس " : "") +
+			titles[b.kind] +
+			" · " +
+			(b.fx || b.settlement ? displayTrade(b) : display(total));
 		el("previewDetail").textContent = [
 			b.company,
 			b.date,
@@ -753,6 +812,18 @@ export function setupPosting({
 			.join(" · ");
 		const out = el("breakdown");
 		out.replaceChildren();
+		if (ruleFor(b, vault.state.data))
+			add(out, "small", "طلب موافقة. لن تتغيّر الأرصدة حتى اعتماد المستند.");
+		if (b.adjustment) {
+			const { discount } = taxAmounts(b.lines, b.adjustment);
+			if (discount)
+				add(
+					out,
+					"small",
+					"الخصم · " +
+						withCurrency(money(discount, books().precision), currency[b.currency] || b.currency)
+				);
+		}
 		for (const r of entries(b)) row(out, r.account, masterName(vault.state, r.party), lineValue(b, r));
 		if (b.stock) {
 			add(out, "strong", (b.kind === "sale" ? "صرف من " : "استلام في ") + b.stock.warehouse);
@@ -774,12 +845,16 @@ export function setupPosting({
 					"بعد الحركة " + money(after).replace(/\.?0+$/, "")
 				);
 			}
-			if (b.kind === "sale" && books().perpetual)
-				add(out, "small", "تُحتسب تكلفة البضاعة المباعة في النظام بعد المزامنة وفق تقييم المخزون.");
+			const estimate = estimatedMovement(vault.state, b, currency);
+			if (estimate) add(out, "small", estimate);
 		} else if (!b.original && ["sale", "purchase"].includes(b.kind)) {
 			add(out, "small", "فاتورة دون تحديث المخزون.");
 		}
-		el("confirmPost").textContent = b.original ? "تأكيد العكس" : "تأكيد الترحيل";
+		el("confirmPost").textContent = ruleFor(b, vault.state.data)
+			? "حفظ طلب الموافقة"
+			: b.original
+			? "تأكيد العكس"
+			: "تأكيد الترحيل";
 		dialog.showModal();
 	}
 	selector.onchange = build;
@@ -804,10 +879,11 @@ export function setupPosting({
 		try {
 			verify(b);
 			await vault.commit((s) => {
+				if (b.settlement) verifySettlement(s, b);
 				verifyInvoiceStock(s, b);
 				if (s.queue.some((q) => q.body.operation === b.operation))
 					throw new RangeError("سُجلت العملية سابقًا.");
-				enqueue(s, b, b.original ? null : "posting");
+				enqueue(s, b, b.original ? null : "posting", reviewedRule);
 			}, true);
 		} catch (err) {
 			el("postError").textContent =
@@ -817,20 +893,32 @@ export function setupPosting({
 			return;
 		} finally {
 			el("confirmPost").disabled = el("backToForm").disabled = false;
-			el("confirmPost").textContent = b.original ? "تأكيد العكس" : "تأكيد الترحيل";
+			el("confirmPost").textContent = ruleFor(b, vault.state.data)
+				? "حفظ طلب الموافقة"
+				: b.original
+				? "تأكيد العكس"
+				: "تأكيد الترحيل";
 		}
 		candidate = null;
 		dialog.close();
 		if (!b.original) build();
 		render();
 		tab("history");
-		notice("تم الترحيل على الجهاز. تابع حالة الاعتماد في السجل.");
+		notice(
+			ruleFor(b, vault.state.data)
+				? "حُفظ طلب الموافقة على الجهاز."
+				: "تم الترحيل على الجهاز. تابع حالة الاعتماد في السجل."
+		);
 		sync();
 	};
 	function refresh() {
 		const data = books();
 		const modesAllowed = data?.can_read_ledger
-			? Object.keys(modes).filter((m) => data.permissions[kindOf(m)])
+			? Object.keys(modes).filter(
+					(m) =>
+						data.permissions[kindOf(m)] &&
+						(!m.startsWith("settle") || vault.state.data.settlement)
+			  )
 			: [];
 		const visible = modesAllowed.length > 0;
 		document.querySelector('[data-tab="posting"]').hidden = !visible;
@@ -846,15 +934,28 @@ export function setupPosting({
 		const next = JSON.stringify([data.currency, modesAllowed]);
 		const version = JSON.stringify([
 			vault.state.data.versions?.fx,
+			vault.state.data.versions?.taxes,
+			vault.state.data.versions?.settlement,
 			vault.state.data.versions?.items,
 			vault.state.data.versions?.customers,
 			vault.state.data.inventory?.warehouses,
-			vault.state.data.inventory?.can_move,
+			vault.state.data.inventory?.can_invoice ?? vault.state.data.inventory?.can_move,
+			selector.value.startsWith("settle")
+				? vault.state.queue.map((q) => [
+						q.body.operation,
+						q.invoice,
+						q.review,
+						q.resolved,
+						q.hold,
+						q.blocked,
+						q.included,
+				  ])
+				: null,
 			data.warehouse_accounts,
 			data.suppliers?.map((r) => r.name),
 			data.buy_items?.map((r) => r.name),
 			vault.state.queue
-				.filter((q) => q.body.task === "master" && !q.included)
+				.filter((q) => ["master", "batch"].includes(q.body.task) && !q.included)
 				.map((q) => [q.body.operation, q.invoice, q.review, q.resolved]),
 		]);
 		if (next !== signature) {
@@ -869,7 +970,10 @@ export function setupPosting({
 				panel,
 				fields,
 				() => panel.querySelector("[data-add-row]")?.click(),
-				(value) => translatedMasterRef(vault.state, value)
+				(value, name) =>
+					name === "batch"
+						? translatedBatchRef(vault.state, value)
+						: translatedMasterRef(vault.state, value)
 			);
 			if (!restored) notice("تغيّرت بعض الخيارات. راجع بيانات العملية قبل الترحيل.");
 		}
@@ -887,11 +991,17 @@ export function setupPosting({
 			kind = b.kind;
 		const label = (b.original ? "عكس " : "") + titles[kind] + " · " + (q.invoice || short(b));
 		const state = q.resolved
-			? "تمت المعالجة يدويًا"
+			? q.closed
+				? "انتهت المراجعة دون ترحيل"
+				: "تمت المعالجة يدويًا"
 			: q.review
 			? "تحتاج إلى مراجعة"
 			: q.blocked
 			? "بانتظار معالجة الأصل"
+			: q.hold
+			? q.invoice
+				? "بانتظار الموافقة"
+				: "طلب موافقة على الجهاز"
 			: q.invoice
 			? "معتمد في النظام"
 			: "مرحّل محليًا";
@@ -900,7 +1010,7 @@ export function setupPosting({
 			b.remark || masterName(vault.state, b.party || b.customer || b.supplier),
 			b.against || b.source?.slice(0, 8),
 			b.original?.slice(0, 8),
-			b.fx
+			b.fx || b.settlement
 				? displayTrade(b)
 				: withCurrency(
 						money(validate(b), 6).replace(/\.?0+$/, ""),
@@ -914,7 +1024,7 @@ export function setupPosting({
 			label,
 			detail,
 			state,
-			q.invoice ? "accepted" : q.review ? "review" : "pending"
+			q.invoice && !q.hold ? "accepted" : q.review ? "review" : "pending"
 		);
 		const expand = add(item, "details");
 		add(expand, "summary", "تفاصيل القيد");
@@ -933,7 +1043,8 @@ export function setupPosting({
 		returns.offer(q, actions);
 		if (q.invoice) {
 			const link = add(actions, "a", "فتح");
-			link.href = "/desk/" + routes[kind] + "/" + encodeURIComponent(q.invoice);
+			link.href =
+				"/desk/" + routes[b.settlement ? "journal" : kind] + "/" + encodeURIComponent(q.invoice);
 		}
 		if ((q.review || q.blocked) && !q.resolved) {
 			add(expand, "small", q.reason || "راجع القيد قبل إرساله للاعتماد.");
@@ -978,6 +1089,7 @@ export function setupPosting({
 						original: b.operation,
 						reversing: entries(b),
 					};
+					if (b.adjustment) reversal.adjustment = structuredClone(b.adjustment);
 					if (b.fx) {
 						const { currency, fx, control, party, lines, total } = b;
 						Object.assign(reversal, { currency, fx, control, party, lines, total });

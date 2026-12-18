@@ -1,6 +1,7 @@
 # License: GNU General Public License v3. See license.txt
 
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 import frappe
@@ -112,4 +113,46 @@ class TestLocalInventory(ERPNextTestSuite):
 		self.item.has_batch_no = 1
 		self.item.save()
 		self.assertRaises(frappe.ValidationError, record, receipt)
-		self.assertNotIn(self.item.name, {i.name for i in snapshot(self.base["company"])["items"]})
+		# An item without batches is usable only if the operator may add the first batch.
+		with patch("erpnext.stock.local_lots.can_create", return_value=False):
+			self.assertNotIn(self.item.name, {i.name for i in snapshot(self.base["company"])["items"]})
+		self.assertIn(self.item.name, {i.name for i in snapshot(self.base["company"])["items"]})
+
+	def test_overnight_sync_preserves_count_time_and_rejects_later_stock_even_at_same_balance(self):
+		yesterday = add_days(today(), -1)
+		receipt = self._request("receipt", "3", "0", date=yesterday, recorded_time="09:00:00", rate="25")
+		self._post(receipt, {self.base["warehouse"]: 3})
+		count = self._request("count", "2", "3", date=yesterday, recorded_time="10:30:00")
+		self.assertRaises(frappe.ValidationError, record, count | {"recorded_time": "26:00:00"})
+		self.assertRaises(frappe.ValidationError, record, count | {"recorded_time": "08:00:00"})
+		doc = self._post(count, {self.base["warehouse"]: -1})
+		self.assertEqual(str(doc.posting_time), "10:30:00")
+		record(self._request("issue", "1", "2", reason="تالف"))
+		record(self._request("receipt", "1", "1", rate="25"))
+		late = self._request("count", "1", "2", date=yesterday, recorded_time="16:00:00")
+		self.assertRaises(frappe.ValidationError, record, late)
+		self.assertEqual(record(count)["name"], doc.name)
+
+	def test_workflow_draft_rights_do_not_grant_stock_posting(self):
+		from erpnext.stock.local_inventory import _can_post
+
+		with (
+			patch("frappe.has_permission", side_effect=lambda dt, permission: permission != "submit"),
+			patch("erpnext.stock.local_inventory.get_workflow_name", return_value="Approval"),
+		):
+			self.assertTrue(_can_post(ENTRY, draft=True))
+			self.assertTrue(_can_post(COUNT, draft=True))
+			self.assertFalse(_can_post(ENTRY))
+
+	def test_stock_workflow_draft_has_no_ledger_effect(self):
+		body = self._request("receipt", "2", "0", rate="25")
+		with (
+			patch("erpnext.stock.local_inventory.get_workflow_name", return_value="Approval"),
+			patch("erpnext.accounts.local_approval.get_workflow", return_value=True),
+		):
+			ack = record(body)
+			self.assertTrue(ack["waiting"])
+			self.assertEqual(record(body), ack)
+		self.assertEqual(frappe.db.get_value(ENTRY, ack["name"], "docstatus"), 0)
+		for ledger in ("Stock Ledger Entry", "GL Entry"):
+			self.assertFalse(frappe.db.exists(ledger, {"voucher_no": ack["name"], "voucher_type": ENTRY}))

@@ -1,3 +1,7 @@
+import { ruleFor } from "./approval.js";
+import { divided, taxAmounts, taxTotal } from "./taxes.js";
+import { settlementEntries, validateSettlement } from "./settlement.js";
+import { batchDependency, resolveBatchRefs } from "./tracking.js";
 import { validateTracking } from "./tracking.js";
 import { masterDependency, resolveMasterRefs } from "./masters.js";
 // Device journal. Keep decimal strings in storage and integer millionths in memory.
@@ -84,7 +88,7 @@ export function tradeLines(body) {
 	return selected;
 }
 export function tradeAmount(body, precision = 6) {
-	return tradeLines(body).reduce((n, l) => n + product(l.qty, l.rate, precision), 0n);
+	return taxTotal(tradeLines(body), body.adjustment, precision);
 }
 export function converted(n, fx, precision = 6) {
 	if (!fx) return n;
@@ -108,11 +112,14 @@ export function controlAmount(body) {
 	return body.fx?.account_currency === body.currency ? amount : converted(amount, body.fx);
 }
 export function accountDelta(body, line) {
+	if (body.settlement && line.account_amount)
+		return (units(line.debit) > 0n ? 1n : -1n) * units(line.account_amount);
 	if (body.fx && line.account === body.control)
 		return (units(line.debit) > 0n ? 1n : -1n) * controlAmount(body);
 	return units(line.debit) - units(line.credit);
 }
-export function entries(body) {
+export function entries(body, precision = 6) {
+	if (body.settlement) return settlementEntries(body);
 	if (body.original) return body.reversing.map((r) => ({ ...r, debit: r.credit, credit: r.debit }));
 	if (body.kind === "journal") return body.lines;
 	if (body.kind === "collection")
@@ -127,12 +134,34 @@ export function entries(body) {
 		];
 	const sale = (body.kind || body.trade) === "sale";
 	const total = money(converted(tradeAmount(body), body.fx));
-	const rows = tradeLines(body).map((item) => {
-		const amount = money(converted(product(item.qty, item.rate, 6), body.fx));
+	const lines = tradeLines(body);
+	const { net, taxes } = taxAmounts(lines, body.adjustment);
+	const variances = [];
+	const rows = lines.map((item, i) => {
+		const amount = money(converted(net[i], body.fx));
 		// A perpetual purchase updating stock debits the warehouse asset directly.
 		const account = (!sale && body.stock?.account) || item.account;
+		const rate = body.stock?.standard_rates?.[item.code];
+		if (!sale && body.stock?.account && rate) {
+			const standard = product(item.qty, rate, 6);
+			const delta = units(amount) - standard;
+			if (delta) {
+				const variance = body.stock.variance_accounts?.[item.code];
+				if (body.fx) divided(standard, body.fx, precision);
+				check(variance, "راجع حساب فرق سعر الشراء وعملة الفاتورة.");
+				variances.push(
+					line(variance, delta > 0n ? money(delta) : "0", delta < 0n ? money(-delta) : "0")
+				);
+			}
+			return line(account, money(standard), "0");
+		}
 		return line(account, sale ? "0" : amount, sale ? amount : "0");
 	});
+	rows.push(...variances);
+	for (const tax of taxes) {
+		const amount = money(converted(tax.amount, body.fx));
+		if (tax.amount) rows.push(line(tax.account, sale ? "0" : amount, sale ? amount : "0"));
+	}
 	rows.unshift(
 		line(body.control, sale ? total : "0", sale ? "0" : total, sale ? "Customer" : "Supplier", body.party)
 	);
@@ -157,12 +186,32 @@ export function invoiceMovements(body) {
 		);
 	const text = (v) => typeof v === "string" && v.trim() && v.length <= 255;
 	const asset = stock && Object.hasOwn(stock, "account");
+	const standard = stock && Object.hasOwn(stock, "standard_rates");
+	const variance = stock && Object.hasOwn(stock, "variance_accounts");
+	const validMap = (map, validate) =>
+		map &&
+		typeof map === "object" &&
+		!Array.isArray(map) &&
+		Object.keys(map).length > 0 &&
+		Object.entries(map).every(
+			([code, value]) => lines.some((l) => l.code === code) && validate(code, value)
+		);
+	if (standard) check(validMap(stock.standard_rates, (_, value) => positive(value) > 0n));
+	if (variance)
+		check(
+			standard &&
+				validMap(
+					stock.variance_accounts,
+					(code, value) => Object.hasOwn(stock.standard_rates, code) && text(value)
+				)
+		);
 	check(
 		["sale", "purchase"].includes(kind) &&
 			!body.original &&
 			(!body.task || body.task === "return") &&
 			text(stock?.warehouse) &&
-			Object.keys(stock).length === (asset ? 3 : 2) + Number(tracked) &&
+			Object.keys(stock).length ===
+				(asset ? 3 : 2) + Number(tracked) + Number(standard) + Number(variance) &&
 			(!asset || (kind === "purchase" && text(stock.account))) &&
 			stock.before &&
 			typeof stock.before === "object" &&
@@ -202,6 +251,7 @@ export function validate(body, precision = 6) {
 	check(Object.hasOwn(titles, body.kind) && id.test(body.operation) && /^\d{4}-\d\d-\d\d$/.test(body.date));
 	const text = (v) => typeof v === "string" && v.trim() && v.length <= 255;
 	check([body.actor, body.company, body.currency].every(text));
+	if (body.settlement) return validateSettlement(body, precision);
 	if (Object.hasOwn(body, "fx")) {
 		const fx = body.fx;
 		check(
@@ -242,7 +292,7 @@ export function validate(body, precision = 6) {
 	} else {
 		check(text(body.party) && positive(body.total) && body.lines.length <= 100);
 		check(
-			body.lines.reduce((n, l) => n + product(l.qty, l.rate, precision), 0n) === units(body.total),
+			taxTotal(body.lines, body.adjustment, precision, true) === units(body.total),
 			"راجع إجمالي الفاتورة."
 		);
 		tradeAmount(body, precision);
@@ -255,8 +305,14 @@ export function validate(body, precision = 6) {
 					converted(product(r.qty, r.rate, precision), body.fx, precision) > 0n
 			);
 	}
-	const rows = entries(body);
-	check(rows.length >= 2 && rows.length <= 101);
+	const rows = entries(body, precision);
+	check(
+		rows.length >= 2 &&
+			rows.length <=
+				101 +
+					Object.keys(body.stock?.variance_accounts || {}).length +
+					(body.adjustment?.rows?.length || 0)
+	);
 	let debit = 0n,
 		credit = 0n;
 	const seen = new Set();
@@ -280,11 +336,17 @@ export function validate(body, precision = 6) {
 }
 export function active(q) {
 	return Boolean(
-		(q.body.kind || q.body.task === "return") && !q.included && !q.review && !q.resolved && !q.blocked
+		(q.body.kind || q.body.task === "return") &&
+			!q.hold &&
+			!q.included &&
+			!q.review &&
+			!q.resolved &&
+			!q.blocked
 	);
 }
 // Whitelist the method and arguments even for locally restored requests.
 export function request(body) {
+	if (body.settlement) return ["erpnext.accounts.local_settlement.post", { payload: body }];
 	const { actor, company, operation, date, currency, kind, original, lines, control } = body;
 	const base = { actor, company, operation, date };
 	const trade = kind === "sale" || kind === "purchase";
@@ -311,6 +373,7 @@ export function request(body) {
 				party: body.party,
 				total: body.total,
 				...(body.fx ? { fx: body.fx } : {}),
+				...(body.adjustment ? { adjustment: body.adjustment } : {}),
 				...(body.stock ? { stock: body.stock } : {}),
 			},
 		];
@@ -331,10 +394,14 @@ export function request(body) {
 	}
 	throw new Error("kind");
 }
-export function enqueue(state, body, form) {
+export function enqueue(state, body, form, reviewedRule = ruleFor(body, state.data) ?? null) {
 	const queued = structuredClone(body);
 	resolveMasterRefs(state, queued);
-	state.queue.push({ body: queued, created: Date.now() });
+	resolveBatchRefs(state, queued);
+	const rule = ruleFor(queued, state.data);
+	check((rule ?? null) === reviewedRule, "تغيّر مسار الموافقة. راجع العملية قبل تأكيدها.");
+	if (rule) queued.workflow = rule;
+	state.queue.push({ body: queued, created: Date.now(), ...(rule ? { hold: true } : {}) });
 	if (form) delete state.forms?.[form];
 	setDependencies(state.queue);
 }
@@ -353,6 +420,7 @@ function dependenciesFor(body, queue) {
 						q.body.kind === (body.kind === "payment" ? "purchase" : "sale")
 				)?.body.operation);
 		if (origin) keys.push("invoice:" + origin);
+		else if (body.against) keys.push(JSON.stringify(["against", body.kind, body.against]));
 	}
 	return keys;
 }
@@ -363,21 +431,21 @@ function bins(body) {
 	if (body.target) keys.push(JSON.stringify([body.item, body.target]));
 	return keys;
 }
-const needsReview = (q) => q && (q.review || q.resolved || q.blocked);
+const needsReview = (q) => q && (q.hold || q.review || q.resolved || q.blocked);
 
 // Both kinds of stock voucher change the same bins. Only serialize overlapping
 // movements. A failed prerequisite takes precedence over an unrelated pending one.
 export function dependency(q, queue, priorBins) {
-	const master = masterDependency(q.body, queue);
+	const master = masterDependency(q.body, queue) || batchDependency(q.body, queue);
 	const affected = dependenciesFor(q.body, queue);
 	const ref = q.body.original || q.body.source;
-	const source = ref && queue.find((r) => r.body.operation === ref && !r.invoice);
+	const source = ref && queue.find((r) => r.body.operation === ref && (!r.invoice || r.hold));
 	if (affected.length) {
 		const prior = priorBins || new Map();
 		if (!priorBins) {
 			for (const r of queue) {
 				if (r.body.operation === q.body.operation) break;
-				if (!r.invoice && !r.resolved)
+				if ((!r.invoice || r.hold) && !r.resolved)
 					for (const key of dependenciesFor(r.body, queue)) prior.set(key, r);
 			}
 		}
@@ -395,14 +463,25 @@ export function dependency(q, queue, priorBins) {
 export function setDependencies(queue) {
 	const priorBins = new Map();
 	for (const q of queue) {
-		if (q.invoice || q.resolved) continue;
+		if ((q.invoice && !q.hold) || q.resolved) continue;
 		q.blocked = Boolean(needsReview(dependency(q, queue, priorBins)));
 	}
 }
 export function updateSnapshot(state, data) {
 	const confirmed = new Set(data.confirmed || []);
-	for (const q of state.queue)
+	for (const q of state.queue) {
 		if (q.body.kind || q.body.task) q.included = Boolean(q.invoice || confirmed.has(q.body.operation));
+		if (q.hold && q.invoice) {
+			const status = data.approvals?.statuses[q.body.operation];
+			if (status === 1 || status === 2) q.hold = false;
+			if (status === 2 || status === "closed") {
+				q.hold = false;
+				q.resolved = true;
+				q.closed = true;
+			}
+		}
+	}
+	setDependencies(state.queue);
 	state.data = data;
 	state.updated = Date.now();
 }

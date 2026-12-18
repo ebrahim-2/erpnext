@@ -936,7 +936,8 @@ class StockReconciliation(StockController):
 			if row.use_serial_batch_fields and self.purpose == "Stock Reconciliation":
 				if has_batch_no and not row.batch_no:
 					raise frappe.ValidationError(_("Please enter Batch No"))
-				if has_serial_no and not row.serial_no:
+				# A zero count removes the current serials without receiving any back.
+				if has_serial_no and not row.serial_no and not (row.qty == 0 and row.current_serial_no):
 					raise frappe.ValidationError(_("Please enter Serial No"))
 
 		# using try except to catch all validation msgs and display together

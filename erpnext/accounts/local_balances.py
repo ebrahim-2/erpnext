@@ -40,12 +40,15 @@ def _can_read(doctype, fields):
 	)
 
 
-def _rights(enabled):
+def _rights(enabled, *, allow_requests=False):
 	rights = {}
 	for kind, doctype in VOUCHERS.items():
-		# A disconnected browser cannot evaluate document-specific approval rules.
-		read = enabled and frappe.has_permission(doctype, "read") and not get_workflow_name(doctype)
-		submit = read and all(frappe.has_permission(doctype, perm) for perm in ("create", "submit"))
+		workflow = get_workflow_name(doctype)
+		visible = enabled and frappe.has_permission(doctype, "read")
+		read = visible and not workflow
+		submit = frappe.has_permission(doctype, "create") and (
+			(read and frappe.has_permission(doctype, "submit")) or (visible and workflow and allow_requests)
+		)
 		if submit and kind in ("sale", "purchase"):
 			submit = frappe.has_permission("Item") and frappe.has_permission(
 				"Customer" if kind == "sale" else "Supplier"
@@ -276,7 +279,7 @@ def get_books(company: str):
 		else:
 			start = end = None
 
-	permissions = _rights(bool(start and start <= day and not doc.is_group))
+	permissions = _rights(bool(start and start <= day and not doc.is_group), allow_requests=True)
 	visible = {row.name for row in accounts}
 
 	def default(purpose):

@@ -1,4 +1,4 @@
-import { active, entries, money, units, withCurrency } from "./ledger.js";
+import { accountDelta, active, entries, money, units, withCurrency } from "./ledger.js";
 
 const fields = [
 	"task",
@@ -72,7 +72,9 @@ export function cashProjection({ data, queue }, account, day) {
 		cash && data.books?.can_read_ledger && day >= snapshot.as_of,
 		"اختر الصندوق وتاريخًا من آخر تحديث حتى اليوم."
 	);
-	const base = data.books.accounts.find((r) => r.name === account);
+	const base = [...data.books.accounts, ...(data.settlement?.accounts || [])].find(
+		(r) => r.name === account
+	);
 	const balance = units(cash.balance);
 	if (base)
 		check(
@@ -82,14 +84,15 @@ export function cashProjection({ data, queue }, account, day) {
 	const depends = [];
 	let expected = balance;
 	for (const q of queue) {
-		if (!q.body.kind || q.resolved || q.included || q.body.date > day) continue;
+		if (!q.body.kind || q.resolved || q.hold || q.included || q.body.date > day) continue;
 		const lines = entries(q.body).filter((r) => r.account === account);
 		if (!lines.length) continue;
 		check(
-			active(q) && q.body.currency === cash.account_currency,
+			active(q) &&
+				lines.every((line) => (line.account_currency || q.body.currency) === cash.account_currency),
 			"توجد حركة للصندوق تحتاج إلى مراجعة. راجع السجل قبل الجرد."
 		);
-		for (const line of lines) expected += units(line.debit) - units(line.credit);
+		for (const line of lines) expected += accountDelta(q.body, line);
 		if (!q.invoice) depends.push(q.body.operation);
 	}
 	return { balance, expected, depends, currency: cash.account_currency };

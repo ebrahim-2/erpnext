@@ -1,8 +1,13 @@
 import { accountDelta, active, entries, money, titles, tradeAmount, units, withCurrency } from "./ledger.js";
 
+import { projectedCosts } from "./valuation.js";
 import { masterName } from "./masters.js";
 
-const accountsOf = (data) => [...(data.books?.accounts || []), ...(data.fx?.accounts || [])];
+const accountsOf = (data) => [
+	...(data.books?.accounts || []),
+	...(data.fx?.accounts || []),
+	...(data.settlement?.accounts || []),
+];
 
 const vouchers = {
 	"Sales Invoice": "فاتورة بيع",
@@ -68,13 +73,29 @@ export function setupReports({ vault, currency, row, el }) {
 		account.parentElement.hidden = cash || view.value === "day";
 		const fmt = (value) => money(value, books.precision);
 		const accounts = new Map(accountsOf(data).map((a) => [a.name, a]));
-		const eligible = queue.filter(active);
+		const costs = view.value === "day" ? new Map() : projectedCosts(vault.state);
+		const eligible = queue.filter(
+			(q) =>
+				active(q) ||
+				(q.body.task === "inventory" &&
+					!q.included &&
+					!q.review &&
+					!q.resolved &&
+					!q.blocked &&
+					!q.hold &&
+					costs.has(q.body.operation))
+		);
+		const linesFor = (body) => [
+			...(body.task === "inventory" ? [] : entries(body)),
+			...(costs.get(body.operation) || []),
+		];
 		const local = eligible.filter(
 			({ body }) =>
 				(body.fx?.base_currency || body.currency) === books.currency &&
-				entries(body).every((r) => {
+				linesFor(body).every((r) => {
 					const accountCurrency =
-						r.account === body.control && body.fx ? body.fx.account_currency : books.currency;
+						r.account_currency ||
+						(r.account === body.control && body.fx ? body.fx.account_currency : books.currency);
 					return accounts.get(r.account)?.account_currency === accountCurrency;
 				})
 		);
@@ -83,19 +104,9 @@ export function setupReports({ vault, currency, row, el }) {
 		const label = currency[books.currency] || books.currency;
 		note.textContent = [
 			"عملة الشركة " + label + " · الحسابات النشطة المتاحة حتى " + books.as_of,
-			data.fx?.accounts.length && "يظهر كل رصيد بعملة حسابه",
+			(data.fx?.accounts.length || data.settlement?.accounts.length) && "يظهر كل رصيد بعملة حسابه",
 			local.length !== eligible.length && "استُبعدت قيود محلية بعملة أو حساب غير متاح",
-			books.perpetual &&
-				queue.some(
-					(q) =>
-						!q.included &&
-						!q.review &&
-						!q.resolved &&
-						!q.blocked &&
-						(q.body.task === "inventory" ||
-							(q.body.stock && (q.body.kind || q.body.trade) === "sale"))
-				) &&
-				"تظهر قيود تقييم المخزون وتكلفة المبيعات بعد المزامنة",
+			costs.size && "تقييم المخزون وتكلفة المبيعات تقديريّان حتى المزامنة",
 			books.partial && "البيانات جزئية حسب صلاحياتك",
 			local.length && "تشمل التعديلات المحلية غير المثبتة في هذه النسخة",
 			queue.some(
@@ -129,7 +140,8 @@ export function setupReports({ vault, currency, row, el }) {
 				const changes = new Map();
 				for (const q of local) {
 					const b = q.body.original ? originals.get(q.body.original) : q.body;
-					if (!b || (b.kind || b.trade) !== kind || b.date !== books.as_of) continue;
+					if (!b || b.settlement || (b.kind || b.trade) !== kind || b.date !== books.as_of)
+						continue;
 					const amount = ["sale", "purchase"].includes(kind) ? tradeAmount(b) : units(b.amount);
 					const delta = q.body.original || q.body.task === "return" ? -amount : amount;
 					changes.set(b.currency, (changes.get(b.currency) || 0n) + delta);
@@ -153,12 +165,14 @@ export function setupReports({ vault, currency, row, el }) {
 
 		// The server balances already contain all recent lines. Only layer outstanding changes once.
 		const pending = local.flatMap((q) =>
-			entries(q.body).map((line) => ({
+			linesFor(q.body).map((line) => ({
 				...line,
 				delta: accountDelta(q.body, line),
 				date: q.body.date,
 				description: [
-					q.body.task === "return"
+					q.body.task === "inventory"
+						? "حركة مخزون"
+						: q.body.task === "return"
 						? "مرتجع " + titles[q.body.trade]
 						: q.body.original
 						? "عكس قيد"
@@ -177,7 +191,7 @@ export function setupReports({ vault, currency, row, el }) {
 		}
 		const rows = document.createElement("div");
 		if (movements) {
-			if (books.recent_limited || data.fx?.recent_limited)
+			if (books.recent_limited || data.fx?.recent_limited || data.settlement?.recent_limited)
 				add(
 					output,
 					"p",
@@ -191,7 +205,12 @@ export function setupReports({ vault, currency, row, el }) {
 			for (const s of books.suppliers || []) names.set("Supplier:" + s.name, s.supplier_name);
 			const partyName = (line) =>
 				names.get(line.party_type + ":" + line.party) || masterName(vault.state, line.party);
-			const visible = [...pending.reverse(), ...books.recent, ...(data.fx?.recent || [])]
+			const visible = [
+				...pending.reverse(),
+				...books.recent,
+				...(data.fx?.recent || []),
+				...(data.settlement?.recent || []),
+			]
 				.filter(
 					(line) =>
 						(!date.value || line.date === date.value) &&

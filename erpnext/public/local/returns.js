@@ -1,3 +1,5 @@
+import { ruleFor } from "./approval.js";
+import { estimatedMovement } from "./valuation.js";
 import {
 	enqueue,
 	money,
@@ -11,7 +13,7 @@ import {
 } from "./ledger.js";
 import { masterDirectory, masterName } from "./masters.js";
 import { invoiceStock, stockCatalog } from "./inventory.js";
-import { trackingLabel } from "./tracking.js";
+import { acceptSerialList, trackingLabel } from "./tracking.js";
 
 const fields = [
 	"task",
@@ -39,7 +41,7 @@ function exact(row, keys) {
 }
 export function validateReturn(body, precision = 6) {
 	const common = { ...body };
-	for (const key of ["stock", "fx", "quantities"]) delete common[key];
+	for (const key of ["stock", "fx", "quantities", "adjustment", "workflow"]) delete common[key];
 	if (
 		!exact(common, fields) ||
 		body.task !== "return" ||
@@ -65,11 +67,12 @@ function available(q, { data, queue }, date) {
 	const b = q.body,
 		books = data.books;
 	if (
+		q.hold ||
 		b.original ||
 		!["sale", "purchase"].includes(b.kind) ||
 		!books?.can_read_ledger ||
 		!books.permissions[b.kind] ||
-		(b.stock && !data.inventory?.can_move) ||
+		(b.stock && !(data.inventory?.can_invoice ?? data.inventory?.can_move)) ||
 		b.actor !== data.user ||
 		b.company !== data.company ||
 		(b.fx?.base_currency || b.currency) !== books.currency ||
@@ -117,7 +120,7 @@ function available(q, { data, queue }, date) {
 			if (r.invoice) continue;
 			return;
 		}
-		if (r.review || r.blocked) return;
+		if (r.hold || r.review || r.blocked) return;
 		if (note.task === "return") {
 			note.lines.forEach((l, i) => {
 				remaining[i] -= units(note.quantities?.[i] ?? l.qty);
@@ -155,6 +158,7 @@ function payload(state, q, date, operation, selection) {
 		control: b.control,
 		lines: structuredClone(b.lines),
 	};
+	if (b.adjustment) body.adjustment = structuredClone(b.adjustment);
 	if (b.fx) body.fx = structuredClone(b.fx);
 	if (selection) body.quantities = selection.map((r) => r.qty);
 	const lines = tradeLines(body);
@@ -293,6 +297,7 @@ export function setupReturns({
 			if (pick?.serials.length) {
 				serials = add(add(details, "label", "الأرقام التسلسلية المرتجعة"), "input");
 				serials.name = "returnSerials";
+				acceptSerialList(serials);
 				serials.dir = "ltr";
 			}
 			return { qty, serials };
@@ -316,7 +321,13 @@ export function setupReturns({
 					"قيمة المرتجع " +
 					display(amount) +
 					(b.fx ? " · " + display(converted(amount, b.fx), b.fx.base_currency) : "");
-				candidate = { body, selection };
+				const reviewedRule = ruleFor(body, vault.state.data) ?? null;
+				if (body.stock) {
+					const estimate = estimatedMovement(vault.state, body, currency);
+					if (estimate) total.textContent += " · " + estimate;
+				}
+				if (reviewedRule) total.textContent += " · بانتظار الموافقة قبل تعديل الأرصدة";
+				candidate = { body, selection, reviewedRule };
 			} catch (err) {
 				error.textContent = err instanceof RangeError ? err.message : "راجع بيانات المرتجع.";
 			}
@@ -330,7 +341,7 @@ export function setupReturns({
 	}
 	save.onclick = async () => {
 		if (save.disabled || !candidate || expired()) return;
-		const { body, selection } = candidate;
+		const { body, selection, reviewedRule } = candidate;
 		details.inert = back.disabled = save.disabled = true;
 		try {
 			await vault.commit((s) => {
@@ -338,7 +349,7 @@ export function setupReturns({
 				const fresh = payload(s, q, today(), body.operation, selection);
 				if (JSON.stringify(fresh) !== JSON.stringify(body))
 					throw new RangeError("تغيّرت بيانات الفاتورة أو المخزون. راجع المرتجع.");
-				enqueue(s, body);
+				enqueue(s, body, null, reviewedRule);
 			}, true);
 		} catch (err) {
 			error.textContent =

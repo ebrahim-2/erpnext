@@ -44,7 +44,7 @@ def _balances(company, batches, warehouses):
 	)
 
 
-def catalog(items, company, warehouses, precision):
+def catalog(items, company, warehouses, precision, allow_create=False):
 	tracked = {i.name: i for i in items if i.has_serial_no or i.has_batch_no}
 	if not tracked:
 		return items, False
@@ -101,7 +101,10 @@ def catalog(items, company, warehouses, precision):
 					{"serial": r.serial_no, "warehouse": r.warehouse, "batch": r.batch_no or ""}
 				)
 	return [
-		i for i in items if (not i.has_serial_no or can_serial) and (not i.has_batch_no or i.batches)
+		i
+		for i in items
+		if (not i.has_serial_no or can_serial)
+		and (not i.has_batch_no or i.batches or (can_batch and allow_create))
 	], limited
 
 

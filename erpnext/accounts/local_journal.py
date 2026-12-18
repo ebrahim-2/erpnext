@@ -161,7 +161,7 @@ def _check_ledger(doc, expected):
 @frappe.whitelist(methods=["POST"])
 def post(actor: str, operation: str, company: str, date: str, currency: str, lines: list, remark: str):
 	"""Validate and submit exactly once, or roll back the receipt with the voucher."""
-	org = _authorize(actor, company, "create", "submit")
+	org = _authorize(actor, company, "create")
 	payload = [JOURNAL, "post", company, date, currency, lines, remark]
 	key, digest, previous = local_sales._check_receipt(actor, operation, JOURNAL, payload)
 	if previous:
@@ -214,9 +214,11 @@ def post(actor: str, operation: str, company: str, date: str, currency: str, lin
 	local_sales._reserve(key, digest)
 	doc.insert()
 	doc.check_permission("read")
-	doc.check_permission("submit")
 	if get_workflow_name(JOURNAL, doc):
-		frappe.throw(_("يتطلب القيد موافقة من داخل النظام."))
+		from erpnext.accounts.local_approval import hold
+
+		return hold(doc, key, operation, company)
+	doc.check_permission("submit")
 	doc.submit()
 	if doc.docstatus != 1 or doc.company != company or getdate(doc.posting_date) != day:
 		frappe.throw(_("لم يُعتمد القيد بالتاريخ والشركة المحدّدين."))

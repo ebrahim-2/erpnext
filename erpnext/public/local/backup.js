@@ -1,3 +1,5 @@
+import { validateDecision } from "./approval.js";
+import { validateBatch, resolveBatchRefs } from "./tracking.js";
 import { validateReturn } from "./returns.js";
 import { validateCashCount } from "./cash_count.js";
 import { validateInventory } from "./inventory.js";
@@ -16,6 +18,11 @@ function text(value) {
 }
 
 function valid(body) {
+	if (body && Object.hasOwn(body, "workflow")) {
+		if (typeof body.workflow !== "string" || !/^[0-9a-f]{64}$/.test(body.workflow)) return false;
+		body = { ...body };
+		delete body.workflow;
+	}
 	if (body?.task) {
 		if (body.kind || !uuid.test(body.operation) || ![body.actor, body.company, body.currency].every(text))
 			return false;
@@ -23,6 +30,8 @@ function valid(body) {
 			if (body.task === "return") validateReturn(body);
 			else if (body.task === "cash_count") validateCashCount(body);
 			else if (body.task === "master") validateMaster(body);
+			else if (body.task === "batch") validateBatch(body);
+			else if (body.task === "approval") validateDecision(body);
 			else if (body.task === "inventory") validateInventory(body);
 			else return false;
 			return true;
@@ -86,6 +95,7 @@ export async function restorePending(vault, file, passphrase) {
 				throw new Error("identity");
 			if (body.task === "return") validateReturn(body, data.books?.precision);
 			resolveMasterRefs({ data, queue }, body);
+			resolveBatchRefs({ data, queue }, body);
 			const known = existing.get(body.operation);
 			if (known) {
 				if (JSON.stringify(known) !== JSON.stringify(body)) throw new Error("conflict");
@@ -99,7 +109,7 @@ export async function restorePending(vault, file, passphrase) {
 					throw new Error("identity");
 				validate(body, data.books.precision);
 			}
-			queue.push({ body, review: true });
+			queue.push({ body, review: true, ...(body.workflow ? { hold: true } : {}) });
 			existing.set(body.operation, body);
 			added++;
 		}

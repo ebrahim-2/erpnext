@@ -43,7 +43,11 @@ def _can_read_payment():
 
 def snapshot(company):
 	"""Cache only eligible open invoices, visible suppliers and accessible payable accounts."""
-	if not _can_read_payment() or not all(frappe.has_permission(PAYMENT, p) for p in ("create", "submit")):
+	if (
+		not _can_read_payment()
+		or not frappe.has_permission(PAYMENT, "create")
+		or not (get_workflow_name(PAYMENT) or frappe.has_permission(PAYMENT, "submit"))
+	):
 		return []
 	org = local_sales._company(company)
 	if org.is_group:
@@ -200,7 +204,7 @@ def post(
 	amount: str,
 	outstanding: str,
 ):
-	org = _authorize(actor, company, ("create", "submit"))
+	org = _authorize(actor, company, ("create",))
 	payload = [
 		"supplier.post",
 		company,
@@ -250,10 +254,12 @@ def post(
 	pe.mode_of_payment = None
 	pe.insert()
 	pe.check_permission("read")
-	pe.check_permission("submit")
-	if get_workflow_name(PAYMENT, pe):
-		frappe.throw(_("يتطلب سند الدفع موافقة في النظام."))
 	_check_payment(pe, invoice, account, value, day)
+	if get_workflow_name(PAYMENT, pe):
+		from erpnext.accounts.local_approval import hold
+
+		return hold(pe, key, operation, company)
+	pe.check_permission("submit")
 	pe.submit()
 	pe.reload()
 	_check_payment(pe, invoice, account, value, day)

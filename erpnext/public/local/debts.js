@@ -3,7 +3,7 @@ import { active, controlAmount, money, units, withCurrency } from "./ledger.js";
 
 // The snapshot already includes acknowledged payments. Only apply movements
 // outside that snapshot, using the local operation ID until ERPNext assigns a name.
-function invoices({ data, queue }, payable) {
+export function invoices({ data, queue }, payable) {
 	const kind = payable ? "purchase" : "sale";
 	const settlement = payable ? "payment" : "collection";
 	const field = payable ? "supplier" : "customer";
@@ -20,27 +20,39 @@ function invoices({ data, queue }, payable) {
 	);
 	const reversed = new Set(changes.filter((q) => q.body.original).map((q) => q.body.original));
 	const warnings = new Set();
-	if (!source) warnings.add("لا تتوفر قائمة الفواتير المستحقة من النظام.");
-	else if (payable ? data.payables_limited || source.length >= 500 : data.collections.limited)
+	if (!source && !data.settlement) warnings.add("لا تتوفر قائمة الفواتير المستحقة من النظام.");
+	else if (
+		data.settlement?.limited ||
+		(payable ? data.payables_limited || source?.length >= 500 : data.collections?.limited)
+	)
 		warnings.add("تظهر الفواتير المحفوظة فقط بسبب حد التنزيل.");
 	if (
 		queue.some(
 			(q) =>
 				[kind, settlement].includes(q.body.kind || q.body.trade) &&
 				!q.resolved &&
-				(q.review || q.blocked)
+				(q.review || q.blocked || q.hold)
 		)
 	)
 		warnings.add("استُبعدت عمليات بانتظار المراجعة.");
 	const incomplete = () => warnings.add("تعذّرت مطابقة بعض العمليات. راجع الحساب في النظام بعد المزامنة.");
 	// The payment lists cover company-currency invoices. The profile's open
 	// invoices also include FX and non-cash accounts, sometimes with overlap.
-	for (const r of [...(source || []), ...(data.open_invoices || [])]) {
+	for (const r of [
+		...(data.settlement?.invoices || []),
+		...(source || []),
+		...(data.open_invoices || []),
+	]) {
 		if (!r[field] || balances.has(r.name)) continue;
 		try {
 			balances.set(r.name, {
 				name: r.name,
 				party: r[field],
+				against: r.name,
+				source: "",
+				control: payable ? r.credit_to : r.debit_to,
+				original_rate:
+					(r.party_account_currency || r.currency) === data.currency ? "1" : r.conversion_rate,
 				label: r[field + "_name"],
 				due: r.due_date,
 				date: r.posting_date,
@@ -62,6 +74,10 @@ function invoices({ data, queue }, payable) {
 		balances.set(key, {
 			name: q.invoice || "محلية · " + b.operation.slice(0, 8),
 			party: b.party,
+			source: q.invoice ? "" : b.operation,
+			against: q.invoice || "",
+			control: b.control,
+			original_rate: (b.fx?.account_currency || b.currency) === data.currency ? "1" : b.fx?.rate,
 			date: b.date,
 			currency: b.fx?.account_currency || b.currency,
 			remaining: controlAmount(b),
@@ -120,7 +136,7 @@ function invoices({ data, queue }, payable) {
 				name: b.against || invoice.invoice || "محلية · " + b.source.slice(0, 8),
 				party: b[field],
 				date: invoice?.body.date,
-				currency: b.currency,
+				currency: b.settlement?.currency || b.currency,
 				remaining: 0n,
 			};
 			balances.set(key, r);
@@ -129,7 +145,7 @@ function invoices({ data, queue }, payable) {
 		if (
 			!r ||
 			r.party !== b[field] ||
-			r.currency !== b.currency ||
+			r.currency !== (b.settlement?.currency || b.currency) ||
 			(!reverse && (r.remaining !== units(b.outstanding) || value > r.remaining))
 		) {
 			incomplete();

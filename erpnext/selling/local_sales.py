@@ -60,9 +60,20 @@ def session():
 
 @frappe.whitelist(methods=["POST"])
 def snapshot(
-	company: str, pending: list | None = None, versions: dict | None = None, invoices: list | None = None
+	company: str,
+	pending: list | None = None,
+	versions: dict | None = None,
+	invoices: list | None = None,
+	waiting: list | None = None,
 ):
-	from erpnext.accounts import local_cash_count, local_fx, local_payment
+	from erpnext.accounts import (
+		local_approval,
+		local_cash_count,
+		local_fx,
+		local_payment,
+		local_settlement,
+		local_taxes,
+	)
 	from erpnext.accounts.local_balances import get_books
 	from erpnext.accounts.page.business_day.business_day import get_overview
 	from erpnext.selling import local_masters
@@ -131,6 +142,8 @@ def snapshot(
 		"masters": local_masters.snapshot(company),
 		"books": books,
 		"fx": local_fx.snapshot(company) if books["can_read_ledger"] else None,
+		"taxes": local_taxes.snapshot(company) if books["can_read_ledger"] else None,
+		"approvals": local_approval.snapshot(company, waiting or []),
 		"open_invoices": _open_invoices(company, invoices or []) if books["can_read_ledger"] else [],
 		"payables": local_payment.snapshot(company) if books["permissions"]["payment"] else None,
 		"confirmed": _confirmed(company, pending or []),
@@ -140,6 +153,13 @@ def snapshot(
 		"recent": recent,
 		"limited": len(customers) > 1000 or len(items) > 2000,
 	}
+	data["settlement"] = (
+		local_settlement.snapshot(company, data["fx"]) if books["permissions"]["journal"] else None
+	)
+	if data["inventory"] and books["can_read_ledger"]:
+		from erpnext.stock.local_valuation import add_valuation
+
+		add_valuation(company, data["inventory"], books, data["open_invoices"])
 	return _compact(data, versions or {})
 
 
@@ -151,6 +171,9 @@ def _compact(data, versions):
 		"items",
 		"books",
 		"fx",
+		"taxes",
+		"settlement",
+		"approvals",
 		"recent",
 		"collections",
 		"payables",
@@ -395,14 +418,26 @@ def finish_posting(key, doctype, name, operation, company, action="post"):
 def _check_receipt(actor, operation, doctype, payload):
 	key = _operation_key(actor, operation)
 	digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-	previous = frappe.db.get_value(RECEIPT, key, ["payload_hash", "invoice_id", "voucher_type"], as_dict=True)
+	previous = frappe.db.get_value(
+		RECEIPT, key, ["payload_hash", "invoice_id", "voucher_type", "action"], as_dict=True
+	)
 	if previous:
 		if digest != previous.payload_hash or previous.voucher_type not in (None, "", doctype):
 			frappe.throw(_("Conflicting request"))
 		doc = frappe.get_doc(doctype, previous.invoice_id)
 		doc.check_permission("read")
-		return key, digest, {"name": doc.name, "operation": operation}
+		ack = {"name": doc.name, "operation": operation}
+		if previous.action in ("post", "reverse") and doc.docstatus == 0 and doc.meta.is_submittable:
+			ack["waiting"] = True
+		return key, digest, ack
 
+	# A queued request for review may not silently become a direct post when
+	# the workflow is removed or edited before reconnection.
+	if getattr(frappe.local, "request", None) and (stamp := frappe.get_request_header("X-ERPNext-Workflow")):
+		from erpnext.accounts.local_approval import policy
+
+		if stamp != policy(doctype):
+			frappe.throw(_("تغيّر مسار الموافقة. حدّث البيانات وراجع المستند."))
 	return key, digest, None
 
 
@@ -532,7 +567,6 @@ def _receive(
 	comp = _company(company)
 	payload = [PAYMENT, company, customer, currency, date, against, amount, account, outstanding]
 	if post:
-		frappe.has_permission(PAYMENT, "submit", throw=True)
 		frappe.has_permission("GL Entry", throw=True)
 		payload = ["post", control, source, *payload]
 	key, digest, previous = _check_receipt(actor, operation, PAYMENT, payload)
@@ -541,7 +575,7 @@ def _receive(
 	if any(not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", x) for x in (amount, outstanding)):
 		frappe.throw(_("Invalid amount"))
 	if post:
-		if bool(source) == bool(against) or comp.default_currency != currency or get_workflow_name(PAYMENT):
+		if bool(source) == bool(against) or comp.default_currency != currency:
 			frappe.throw(_("راجع سند القبض في النظام."))
 		if source:
 			against = original_posting(actor, source, INVOICE, company)
@@ -600,13 +634,12 @@ def _receive(
 		frappe.throw(_("Review the payment terms in ERPNext"))
 	pe.check_permission("read")
 	if post:
-		if (
-			pe.paid_from != control
-			or pe.paid_to != account
-			or getdate(pe.posting_date) != getdate(date)
-			or get_workflow_name(PAYMENT, pe)
-		):
+		if pe.paid_from != control or pe.paid_to != account or getdate(pe.posting_date) != getdate(date):
 			frappe.throw(_("راجع سند القبض في النظام."))
+		if get_workflow_name(PAYMENT, pe):
+			from erpnext.accounts.local_approval import hold
+
+			return hold(pe, key, operation, company)
 		pe.check_permission("submit")
 		pe.submit()
 		_verify_collection(pe, doc, Decimal(outstanding) - value, value)

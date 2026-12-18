@@ -11,7 +11,7 @@ from frappe.model.workflow import get_workflow_name
 from frappe.utils import getdate, today
 
 import erpnext
-from erpnext.accounts import local_fx
+from erpnext.accounts import local_fx, local_taxes
 from erpnext.accounts.default_accounts import (
 	COST_OF_GOODS_SOLD,
 	STOCK_RECEIVED_BUT_NOT_BILLED,
@@ -51,7 +51,7 @@ def _positive(value, quantity=False):
 	return Decimal(value)
 
 
-def _validate_lines(lines, company, sale, total, *, update_stock=False):
+def _validate_lines(lines, company, sale, total, *, update_stock=False, adjustment=None):
 	if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
 		frappe.throw(_("Invalid items"))
 	amount = Decimal(0)
@@ -63,7 +63,7 @@ def _validate_lines(lines, company, sale, total, *, update_stock=False):
 		):
 			frappe.throw(_("Invalid items"))
 		amount += _positive(row["qty"], quantity=True) * _positive(row["rate"])
-	if amount != total:
+	if adjustment is None and amount != total:
 		frappe.throw(_("إجمالي الفاتورة لا يطابق مجموع الأصناف."))
 
 	codes = {r["code"] for r in lines}
@@ -110,7 +110,7 @@ def _validate_lines(lines, company, sale, total, *, update_stock=False):
 
 
 def _validate_invoice(
-	doc, company, sale, party, control, lines, total, currency, date, inventory=None, fx=None
+	doc, company, sale, party, control, lines, total, currency, date, inventory=None, fx=None, adjustment=None
 ):
 	rate = Decimal(fx["rate"]) if fx else Decimal(1)
 	account_field = "income_account" if sale else "expense_account"
@@ -124,15 +124,15 @@ def _validate_invoice(
 		or Decimal(str(doc.conversion_rate)) != rate
 		or bool(doc.update_stock) != bool(inventory)
 		or doc.is_return
-		or doc.taxes
-		or doc.discount_amount
 		or doc.rounding_adjustment
 		or Decimal(str(doc.grand_total)) != total
 		or Decimal(str(doc.base_grand_total)) != total * rate
 		or len(doc.items) != len(lines)
 	):
 		frappe.throw(_("تغيّرت بيانات الفاتورة أو إجماليها. راجع الفاتورة في النظام."))
-	for item, line in zip(doc.items, lines, strict=True):
+	projection = local_taxes.amounts(lines, adjustment, rate)
+	local_taxes.verify(doc, adjustment, projection)
+	for item, line, net in zip(doc.items, lines, projection.net, strict=True):
 		if (
 			item.item_code != line["code"]
 			or item.get(account_field) != line["account"]
@@ -144,14 +144,24 @@ def _validate_invoice(
 			or item.discount_percentage
 			or Decimal(str(item.qty)) != Decimal(line["qty"])
 			or Decimal(str(item.rate)) != Decimal(line["rate"])
-			or Decimal(str(item.net_amount)) != Decimal(line["qty"]) * Decimal(line["rate"])
-			or Decimal(str(item.base_net_amount)) != Decimal(line["qty"]) * Decimal(line["rate"]) * rate
+			or Decimal(str(item.amount)) != Decimal(line["qty"]) * Decimal(line["rate"])
+			or Decimal(str(item.net_amount)) != net
+			or Decimal(str(item.base_net_amount)) != net * rate
 		):
 			frappe.throw(_("تغيّر سعر الصنف أو كميته أو حسابه. راجع الفاتورة في النظام."))
 
 
 def _verify_ledger(
-	doc, sale, control, party, lines, total, inventory=None, fx=None, expected_outstanding=None
+	doc,
+	sale,
+	control,
+	party,
+	lines,
+	total,
+	inventory=None,
+	fx=None,
+	expected_outstanding=None,
+	adjustment=None,
 ):
 	"""Compare both sides per account, allowing ERPNext to merge repeated lines."""
 	rate = Decimal(fx["rate"]) if fx else Decimal(1)
@@ -164,11 +174,20 @@ def _verify_ledger(
 	party_debit = sale != bool(doc.is_return)
 	transactions = defaultdict(Decimal)
 	transactions[(control, party, party_debit)] = total
-	for line in lines:
-		transactions[(line["account"], "", not party_debit)] += Decimal(line["qty"]) * Decimal(line["rate"])
+	projection = local_taxes.amounts(lines, adjustment, rate)
+	for line, net in zip(lines, projection.net, strict=True):
+		transactions[(line["account"], "", not party_debit)] += net
+	if adjustment:
+		for tax, amount in zip(adjustment["rows"], projection.taxes, strict=True):
+			if amount:
+				transactions[(tax["account"], "", not party_debit)] += amount
 	expected = defaultdict(Decimal, {k: value * rate for k, value in transactions.items()})
 	if inventory:
 		inventory.verify(doc, expected)
+		if fx and not sale and inventory.account:
+			# A standard-cost purchase splits the exact stock debit and the
+			# purchase price variance in both currencies.
+			transactions = {key: value / rate for key, value in expected.items()}
 
 	# This exact voucher has passed read and submit permission checks. Inspect all its
 	# GL rows internally, including any hidden by the user's report filters.
@@ -256,6 +275,7 @@ def post(
 	total: str,
 	stock: dict | None = None,
 	fx: dict | None = None,
+	adjustment: dict | None = None,
 ):
 	"""Submit and acknowledge atomically. A failed comparison aborts the entire request."""
 	org = _authorize(actor, company, kind, date)
@@ -265,12 +285,15 @@ def post(
 		payload.append(stock)
 	if fx is not None:
 		payload.extend(["fx", fx])
+	if adjustment is not None:
+		payload.extend(["adjustment", adjustment])
 	key, digest, previous = local_sales._check_receipt(actor, operation, doctype, payload)
 	if previous:
 		return previous
 
-	for permission in ("create", "submit"):
-		frappe.has_permission(doctype, permission, throw=True)
+	frappe.has_permission(doctype, "create", throw=True)
+	if not get_workflow_name(doctype):
+		frappe.has_permission(doctype, "submit", throw=True)
 	sale = kind == "sale"
 	party_type = "Customer" if sale else "Supplier"
 	counterparty = frappe.get_doc(party_type, party)
@@ -291,8 +314,9 @@ def post(
 		frappe.throw(_("تحقّق من الطرف وحسابه وعملة الشركة."))
 
 	value = _positive(total)
-	_validate_lines(lines, org, sale, value, update_stock=stock is not None)
+	_validate_lines(lines, org, sale, value, update_stock=stock is not None, adjustment=adjustment)
 	rate = local_fx.validate(org, currency, account.account_currency, value, lines, fx)
+	local_taxes.validate(org, kind, lines, value, adjustment, rate)
 	inventory = InvoiceStock(org, sale, lines, date, stock) if stock is not None else None
 	if inventory and inventory.account and not sale:
 		# A perpetual purchase with Update Stock debits the warehouse asset directly.
@@ -331,19 +355,28 @@ def post(
 		doc.posting_time = inventory.time
 		for row in doc.items:
 			row.warehouse = inventory.warehouse
+	local_taxes.apply(doc, kind, adjustment)
 	doc.set_missing_values()
 	if inventory:
 		inventory.apply(doc)
 	doc.insert()
 	doc.check_permission("read")
-	doc.check_permission("submit")
+	_validate_invoice(
+		doc, company, sale, party, control, lines, value, currency, date, inventory, fx, adjustment
+	)
+	if inventory:
+		inventory.validate_prices(doc)
 	if get_workflow_name(doctype, doc):
-		frappe.throw(_("تتطلب هذه الفاتورة موافقة داخل النظام."))
-	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory, fx)
+		from erpnext.accounts.local_approval import hold
+
+		return hold(doc, key, operation, company)
+	doc.check_permission("submit")
 	doc.submit()
 	doc.reload()
-	_validate_invoice(doc, company, sale, party, control, lines, value, currency, date, inventory, fx)
-	_verify_ledger(doc, sale, control, party, lines, value, inventory, fx)
+	_validate_invoice(
+		doc, company, sale, party, control, lines, value, currency, date, inventory, fx, adjustment
+	)
+	_verify_ledger(doc, sale, control, party, lines, value, inventory, fx, adjustment=adjustment)
 	return local_sales.finish_posting(key, doctype, doc.name, operation, company)
 
 

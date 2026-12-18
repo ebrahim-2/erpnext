@@ -44,8 +44,8 @@ export function refill(form, fields, addRow, translate = (s) => s) {
 		index++;
 		if (field.type === "checkbox") field.checked = saved.value;
 		else {
-			const value = ["party", "code", "customer", "items"].includes(saved.name)
-				? translate(saved.value)
+			const value = ["party", "code", "customer", "items", "batch"].includes(saved.name)
+				? translate(saved.value, saved.name)
 				: saved.value;
 			field.value = value;
 			if (field.value !== value) missing = true;

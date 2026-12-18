@@ -1,5 +1,6 @@
 # License: GNU General Public License v3. See license.txt
 """One view across separate native party accounts. No postings bypass voucher validation."""
+
 from decimal import Decimal
 
 import frappe
@@ -87,10 +88,10 @@ def profile(company: str, party_type: str, party: str):
 	}
 
 
-def _rate(source, base, side, company, center):
+def _rate(source, base, side, company, center, posting_date=None):
 	if source == base:
 		return Decimal(1), None
-	quote = calculate(source, base, "1", side, today(), company=company, cost_center=center)
+	quote = calculate(source, base, "1", side, posting_date or today(), company=company, cost_center=center)
 	if quote.get("stale") or quote["source"] == "missing":
 		frappe.throw(_("سعر الصرف مفقود أو قديم. راجع سعر اليوم قبل التسوية."))
 	rate = Decimal(quote["rate"])
@@ -109,9 +110,13 @@ def prepare(
 	allocation: str,
 	lines: list,
 	cost_center: str = "",
+	posting_date: str = "",
 ):
-	"""Prepare an unsaved, editable journal using today's approved rates. No writes."""
+	"""Prepare an unsaved, editable journal with rates approved on the posting date."""
 	frappe.has_permission("Journal Entry", "create", throw=True)
+	day = getdate(posting_date or today())
+	if not day or day > getdate():
+		frappe.throw(_("راجع تاريخ التسوية."))
 	if party_type not in TYPES or not 1 <= len(lines) <= 6:
 		frappe.throw(_("اختر نوع الطرف وأدخل من دفعة إلى ست دفعات."))
 	doc = frappe.get_doc(TYPES[party_type], invoice)
@@ -126,7 +131,7 @@ def prepare(
 		or doc.get(party_type.lower()) != party
 		or doc.docstatus != 1
 		or doc.is_return
-		or doc.posting_date > getdate()
+		or doc.posting_date > day
 	):
 		frappe.throw(_("اختر فاتورة معتمدة للطرف والشركة المحددين."))
 	base = org.default_currency
@@ -166,7 +171,7 @@ def prepare(
 	rates = {}
 	for code in {*codes.values(), currency}:
 		side = "for_buying" if sale else "for_selling"
-		rates[code] = _rate(code, base, side, company, cost_center)
+		rates[code] = _rate(code, base, side, company, cost_center, day.isoformat())
 	precision = frappe.get_precision("Journal Entry Account", "debit", base)
 
 	def value(number, rate):
@@ -241,11 +246,14 @@ def prepare(
 	quotes = sorted({record for _, record in rates.values() if record})
 	return dict(
 		company=company,
-		posting_date=today(),
+		posting_date=day.isoformat(),
 		base=base,
 		total=total,
 		gain=gain,
 		accounts=entries,
 		quotes=quotes,
+		rates={
+			code: {"rate": format(value, "f"), "quote": name or ""} for code, (value, name) in rates.items()
+		},
 		cost_center=cost_center or org.cost_center,
 	)

@@ -1,3 +1,5 @@
+import { approvals, decisionLabel } from "./approval.js";
+import { translatedBatchRef, batchLabel, resolveBatchRefs } from "./tracking.js";
 import { setupCashCount, cashCountLabel } from "./cash_count.js";
 import { setupReturns } from "./returns.js";
 import { setupInventory, inventoryLabel, stockCatalog } from "./inventory.js";
@@ -69,7 +71,7 @@ function resetTimer() {
 	clearTimeout(inactivity);
 	inactivity = setTimeout(lock, 15 * 60000);
 }
-async function api(method, data) {
+async function api(method, data, workflow) {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 20000);
 	try {
@@ -77,7 +79,11 @@ async function api(method, data) {
 		if (data)
 			Object.assign(options, {
 				method: "POST",
-				headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": auth.csrf },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Frappe-CSRF-Token": auth.csrf,
+					...(workflow ? { "X-ERPNext-Workflow": workflow } : {}),
+				},
 				body: JSON.stringify(data),
 			});
 		const path = method.startsWith("erpnext.") ? method : "erpnext.selling.local_sales." + method;
@@ -230,7 +236,10 @@ el("access").onsubmit = async (event) => {
 				masters,
 				cashCount,
 				addLine,
-				translate: (value) => translatedMasterRef(vault.state, value),
+				translate: (value, name) =>
+					name === "batch"
+						? translatedBatchRef(vault.state, value)
+						: translatedMasterRef(vault.state, value),
 			});
 			sync();
 			await new Promise((resolve) => window.addEventListener("pagehide", resolve, { once: true }));
@@ -359,7 +368,8 @@ function render() {
 	}
 	const out = el("outbox");
 	out.replaceChildren();
-	if (!queue.length) out.textContent = "لا توجد عمليات محلية.";
+	approvals(out, { vault, row, notice, sync, render, expired, currency, today });
+	if (!queue.length && !out.childElementCount) out.textContent = "لا توجد عمليات محلية.";
 	for (const q of [...queue].reverse()) {
 		const info = q.body;
 		if (info.kind) {
@@ -384,6 +394,10 @@ function render() {
 				  ].join(" · ")
 				: task === "cash_count"
 				? cashCountLabel(info, currency)
+				: task === "batch"
+				? batchLabel(info)
+				: task === "approval"
+				? decisionLabel(info)
 				: task === "master"
 				? masterLabel(info)
 				: task === "inventory"
@@ -403,7 +417,13 @@ function render() {
 				.filter(Boolean)
 				.join(" · "),
 			q.resolved
-				? "تمت المعالجة يدويًا"
+				? q.closed
+					? "انتهت المراجعة دون ترحيل"
+					: "تمت المعالجة يدويًا"
+				: q.hold && !q.review && !q.blocked
+				? q.invoice
+					? "بانتظار الموافقة"
+					: "طلب موافقة على الجهاز"
 				: q.invoice
 				? "تمت المزامنة"
 				: q.review
@@ -411,7 +431,7 @@ function render() {
 				: q.blocked
 				? "بانتظار معالجة الأصل"
 				: "بانتظار المزامنة",
-			q.resolved ? "resolved" : q.invoice ? "accepted" : q.review ? "review" : "pending"
+			q.resolved ? "resolved" : q.invoice && !q.hold ? "accepted" : q.review ? "review" : "pending"
 		);
 		if (q.invoice && task) {
 			const route =
@@ -421,6 +441,10 @@ function render() {
 						: "purchase-invoice"
 					: task === "cash_count"
 					? "cashbox-close"
+					: task === "batch"
+					? "batch"
+					: task === "approval"
+					? info.doctype.toLowerCase().replaceAll(" ", "-")
 					: task === "master"
 					? info.action
 					: info.action === "count"
@@ -566,11 +590,15 @@ async function download(state) {
 	const invoices = state.queue
 		.filter((q) => q.invoice && !q.body.original && ["sale", "purchase"].includes(q.body.kind))
 		.map((q) => q.body.operation);
-	const data = await api("snapshot", { company: state.data.company, pending, versions, invoices });
+	const waiting = state.queue.filter((q) => q.hold && !q.resolved).map((q) => q.body.operation);
+	const data = await api("snapshot", { company: state.data.company, pending, versions, invoices, waiting });
 	for (const key of [
 		"customers",
 		"items",
 		"books",
+		"approvals",
+		"settlement",
+		"taxes",
 		"fx",
 		"recent",
 		"collections",
@@ -587,6 +615,8 @@ async function download(state) {
 	return data;
 }
 const taskMethods = {
+	approval: "erpnext.accounts.local_approval.decide",
+	batch: "erpnext.stock.local_lots.create",
 	inventory: "erpnext.stock.local_inventory.record",
 	master: "erpnext.selling.local_masters.record",
 	return: "erpnext.accounts.local_returns.record",
@@ -623,10 +653,11 @@ async function sync(recheck) {
 			}
 			let ack, reason;
 			try {
+				const { workflow, ...outgoing } = q.body;
 				ack = q.body.task
-					? await api(taskMethods[q.body.task], { payload: q.body })
+					? await api(taskMethods[q.body.task], { payload: outgoing }, workflow)
 					: q.body.kind
-					? await api(...request(q.body))
+					? await api(...request(outgoing), workflow)
 					: await api(q.body.against ? "save_collection" : "save_draft", q.body);
 				if (!ack.name || ack.operation !== q.body.operation) throw new Error("receipt");
 			} catch (err) {
@@ -653,6 +684,10 @@ async function sync(recheck) {
 				const current = s.queue.find((r) => r.body.operation === q.body.operation);
 				if (ack) {
 					current.invoice = ack.name;
+					current.hold = Boolean(ack.waiting);
+					if (current.body.task === "batch") {
+						for (const r of s.queue) if (!r.invoice && !r.resolved) resolveBatchRefs(s, r.body);
+					}
 					if (current.body.task === "master") {
 						for (const r of s.queue) if (!r.invoice && !r.resolved) resolveMasterRefs(s, r.body);
 					}
@@ -670,7 +705,10 @@ async function sync(recheck) {
 		const data = await download(vault.state);
 		if (data.user !== auth.user || data.company !== vault.state.data.company) return lock();
 		await vault.commit((s) => {
+			const blocked = s.queue.filter((q) => q.blocked && !q.invoice && !q.resolved && !q.review);
 			updateSnapshot(s, data);
+			// A decision from this device or a different approver can release a blocked voucher.
+			if (blocked.some((q) => !q.blocked)) rerun = true;
 		});
 		render();
 		if (interrupted) throw new Error("retry");

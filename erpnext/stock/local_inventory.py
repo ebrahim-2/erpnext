@@ -10,7 +10,7 @@ from frappe.model.workflow import get_workflow_name
 from frappe.utils import flt, getdate, nowtime, today
 
 from erpnext.selling.local_sales import _check_receipt, _company, _reserve, finish_posting
-from erpnext.stock import local_tracking
+from erpnext.stock import local_lots, local_tracking
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.utils import get_combine_datetime, get_or_make_bin
 
@@ -29,10 +29,12 @@ def can_access():
 	return all(frappe.has_permission(dt) for dt in ("Bin", "Item", "Warehouse", "UOM"))
 
 
-def _can_post(doctype):
-	return all(
-		frappe.has_permission(doctype, p) for p in ("read", "create", "submit")
-	) and not get_workflow_name(doctype)
+def _can_post(doctype, *, draft=False):
+	# Only a standalone movement may wait as a draft. Stock invoices still
+	# require the operator's independent permission to post stock.
+	return all(frappe.has_permission(doctype, p) for p in ("read", "create")) and (
+		frappe.has_permission(doctype, "submit") or (draft and bool(get_workflow_name(doctype)))
+	)
 
 
 def _warehouses(company, names=None):
@@ -95,7 +97,51 @@ def _add_units(items):
 	return list(by_code.values())
 
 
+def standard_rates(company, codes, *, lock=False):
+	"""Read only configured costs the user may view. Never invent an opening or replacement rate."""
+	if not codes or not local_tracking._readable(
+		"Item Standard Cost", ["item_code", "effective_date", "standard_rate", "company"]
+	):
+		return {}
+	filters = {
+		"item_code": ["in", list(codes)],
+		"company": company,
+		"docstatus": 1,
+		"effective_date": ["<=", today()],
+	}
+	visible = frappe.get_list(
+		"Item Standard Cost",
+		filters=filters,
+		fields=["name", "item_code", "standard_rate"],
+		order_by="item_code, effective_date desc",
+		limit=0,
+	)
+	if lock:
+		# Hidden newer revisions may invalidate a visible cost but cannot expose a rate.
+		rows = frappe.db.get_values(
+			"Item Standard Cost",
+			filters,
+			["name", "item_code", "standard_rate"],
+			order_by="item_code, effective_date desc",
+			for_update=True,
+			as_dict=True,
+		)
+	else:
+		rows = visible
+	allowed = {r.name for r in visible}
+	latest = {r.item_code: r for r in reversed(rows)}
+	return {
+		code: format(Decimal(str(r.standard_rate)), "f")
+		for code, r in latest.items()
+		if r.name in allowed
+		and 0 < r.standard_rate < 10**12
+		and _precise(r.standard_rate, 6) == Decimal(str(r.standard_rate))
+	}
+
+
 def snapshot(company):
+	from erpnext.accounts.local_trade_stock import variance_accounts
+
 	if not can_access():
 		return None
 	comp = _company(company)
@@ -105,23 +151,37 @@ def snapshot(company):
 	items = frappe.get_list(
 		"Item",
 		filters=ITEM_FILTERS,
-		fields=["name", "item_name", "stock_uom", "valuation_method", "has_serial_no", "has_batch_no"],
+		fields=[
+			"name",
+			"item_name",
+			"stock_uom",
+			"valuation_method",
+			"has_serial_no",
+			"has_batch_no",
+			"has_expiry_date",
+		],
 		order_by="modified desc, name",
 		limit=2001,
 	)
-	# Standard Cost reconciliations can revalue the item company-wide. Keep them in Desk.
+	for row in items:
+		row.valuation_method = row.valuation_method or comp.valuation_method
+	standard = [row.name for row in items[:2000] if row.valuation_method == "Standard Cost"]
+	rates = standard_rates(company, standard)
+	variance = variance_accounts(company, list(rates)) if comp.enable_perpetual_inventory else {}
 	visible = _add_units(
-		[
-			row
-			for row in items[:2000]
-			if (row.pop("valuation_method", None) or comp.valuation_method) != "Standard Cost"
-		]
+		[row for row in items[:2000] if row.valuation_method != "Standard Cost" or row.name in rates]
 	)
+	for row in visible:
+		if row.name in rates:
+			row.standard_rate = rates[row.name]
+		if row.name in variance:
+			row.variance_account = variance[row.name]
 	precision = frappe.get_precision("Bin", "actual_qty")
 	# Local arithmetic uses integer millionths. Never silently truncate higher-precision balances.
 	if precision > 6:
 		return None
-	visible, limited = local_tracking.catalog(visible, company, warehouses, precision)
+	can_batch = local_lots.can_create()
+	visible, limited = local_tracking.catalog(visible, company, warehouses, precision, can_batch)
 	balances = []
 	if visible and warehouses:
 		balances = [
@@ -147,9 +207,11 @@ def snapshot(company):
 		"items": visible,
 		"balances": balances,
 		"precision": precision,
-		"can_move": _can_post(ENTRY),
-		"can_count": _can_post(COUNT),
-		"limited": limited or len(items) > 2000,
+		"can_move": _can_post(ENTRY, draft=True),
+		"can_invoice": _can_post(ENTRY),
+		"can_count": _can_post(COUNT, draft=True),
+		"can_batch": can_batch,
+		"limited": limited or len(items) > 2000 or len(standard) != len(rates),
 	}
 
 
@@ -169,11 +231,15 @@ def _precise(value, precision):
 def _validate_item(data, company):
 	item = frappe.get_doc("Item", data.item, for_update=True)
 	item.check_permission("read")
-	if (
-		any(item.get(k) != v for k, v in ITEM_FILTERS.items())
-		or (item.valuation_method or company.valuation_method) == "Standard Cost"
-	):
+	if any(item.get(k) != v for k, v in ITEM_FILTERS.items()):
 		frappe.throw(_("راجع حركة هذا الصنف في النظام."))
+	standard = (item.valuation_method or company.valuation_method) == "Standard Cost"
+	if standard != ("standard_rate" in data):
+		frappe.throw(_("تغيّرت طريقة تقييم المخزون. حدّث البيانات وراجع الحركة."))
+	if standard:
+		rate = standard_rates(company.name, [item.name], lock=True).get(item.name)
+		if not rate or _number(data.standard_rate) != Decimal(rate):
+			frappe.throw(_("تغيّرت التكلفة المعيارية. حدّث البيانات وراجع الحركة."))
 	units = _units({item.stock_uom, data.unit})
 	factors = {r.uom: r.conversion_factor for r in item.uoms}
 	factors[item.stock_uom] = 1
@@ -232,13 +298,27 @@ def _movement(data, qty):
 		after[data.warehouse] -= qty
 		if data.action == "transfer":
 			after[data.target] += qty
-	if before == after or min(after.values()) < 0 or max(after.values()) >= 10**12:
+	if (
+		(before == after and not data.count_before)
+		or min(after.values()) < 0
+		or max(after.values()) >= 10**12
+	):
 		frappe.throw(_("راجع الكمية ورصيد المستودع."))
 	rate = None
-	if data.action == "receipt" or (data.action == "count" and not before[data.warehouse]):
+	scope = before[data.warehouse]
+	if data.count_before:
+		scope = _number(data.count_before.get("qty"), zero=True)
+	if data.action == "receipt" or (data.action == "count" and not scope):
 		rate = _number(data.rate)
 	elif data.rate:
 		frappe.throw(_("لا تدخل تكلفة لهذه الحركة."))
+	if data.standard_rate:
+		standard = _number(data.standard_rate)
+		if rate and rate != standard:
+			frappe.throw(_("استخدم التكلفة المعيارية المعتمدة للصنف."))
+		if data.action == "count":
+			# An explicit different rate would revalue stock company-wide on submit.
+			rate = standard
 	# Check company, item and warehouse access before the framework creates a missing Bin.
 	for warehouse in sorted(before):
 		get_or_make_bin(data.item, warehouse)
@@ -248,6 +328,9 @@ def _movement(data, qty):
 
 
 def _voucher(data, company, rate):
+	# For offline days preserve the order reviewed on the device. Same-day and
+	# legacy stock entries retain the server clock, avoiding phone clock skew.
+	posting_time = data.recorded_time if data.recorded_time and data.date < today() else nowtime()
 	if data.action == "count":
 		doc = frappe.new_doc(COUNT)
 		doc.update(
@@ -256,7 +339,7 @@ def _voucher(data, company, rate):
 				"company": company.name,
 				"cost_center": company.cost_center,
 				"posting_date": data.date,
-				"posting_time": nowtime(),
+				"posting_time": posting_time,
 				"set_posting_time": 1,
 			}
 		)
@@ -278,7 +361,7 @@ def _voucher(data, company, rate):
 			from_warehouse=None if receipt else data.warehouse,
 			to_warehouse=data.warehouse if receipt else data.target,
 			posting_date=data.date,
-			posting_time=nowtime(),
+			posting_time=posting_time,
 			rate=float(rate) if rate else None,
 			do_not_save=True,
 		)
@@ -311,7 +394,7 @@ def record(payload: dict):
 		frappe.throw(_("راجع بيانات حركة المخزون."))
 	company = _company(data.company)
 	doctype = COUNT if data.action == "count" else ENTRY
-	if not _can_post(doctype):
+	if not _can_post(doctype, draft=True):
 		raise frappe.PermissionError
 	key, digest, previous = _check_receipt(data.actor, data.operation, doctype, payload)
 	if previous:
@@ -322,24 +405,42 @@ def record(payload: dict):
 		or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", data.date)
 		or str(getdate(data.date)) != data.date
 		or data.date > today()
-		or (doctype == COUNT and data.date != today())
+		or (doctype == COUNT and data.date != today() and not data.recorded_time)
+		or (
+			"recorded_time" in data
+			and (
+				not isinstance(data.recorded_time, str)
+				or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]", data.recorded_time)
+			)
+		)
 	):
-		frappe.throw(_("راجع تاريخ الحركة وعملة الشركة. يجب تسجيل الجرد في اليوم نفسه."))
+		frappe.throw(_("راجع تاريخ الحركة ووقتها وعملة الشركة."))
 	qty, item = _validate_item(data, company)
+	tracked = bool(item.has_serial_no or item.has_batch_no)
+	tracked_count = tracked and doctype == COUNT
+	if tracked and data.unit != item.stock_uom:
+		frappe.throw(_("استخدم وحدة المخزون لهذه الحركة."))
+	if ("count_before" in data) != tracked_count or (
+		tracked_count and not isinstance(data.count_before, dict)
+	):
+		frappe.throw(_("راجع بيانات الجرد والدفعة."))
 	after, rate = _movement(data, qty)
 	tracking = {data.item: data.tracking} if "tracking" in data else {}
-	if (item.has_serial_no or item.has_batch_no) and (data.unit != item.stock_uom or data.action == "count"):
-		frappe.throw(_("استخدم وحدة المخزون لهذه الحركة. جرد الأصناف المتتبعة متاح في النظام عند الاتصال."))
-	local_tracking.validate(
-		[item],
-		tracking,
-		data.warehouse,
-		{data.item: qty},
-		company.name,
-		inward=data.action == "receipt",
-		issue=data.action == "issue",
-	)
+	if tracked_count:
+		counted = local_lots.validate_count(data, item, qty)
+	else:
+		local_tracking.validate(
+			[item],
+			tracking,
+			data.warehouse,
+			{data.item: qty},
+			company.name,
+			inward=data.action == "receipt",
+			issue=data.action == "issue",
+		)
 	doc = _voucher(data, company, rate)
+	if tracked_count:
+		doc.items[0].qty = float(counted)
 	local_tracking.apply(doc, tracking)
 	# A backdated movement cannot safely cross another posting, even when the net
 	# physical quantity is unchanged. Do not trigger automatic revaluation of later stock.
@@ -358,11 +459,16 @@ def record(payload: dict):
 	_reserve(key, digest)
 	doc.insert()
 	doc.check_permission("read")
-	doc.check_permission("submit")
 	if get_workflow_name(doctype, doc):
-		frappe.throw(_("تحتاج هذه الحركة إلى موافقة في النظام."))
+		from erpnext.accounts.local_approval import hold
+
+		return hold(doc, key, data.operation, company.name)
+	doc.check_permission("submit")
 	doc.submit()
-	local_tracking.verify(doc, tracking)
+	if tracked_count:
+		local_lots.verify_count(doc, data, counted)
+	else:
+		local_tracking.verify(doc, tracking)
 	row = doc.items[0]
 	if (
 		len(doc.items) != 1
@@ -373,6 +479,15 @@ def record(payload: dict):
 		or after != _locked_balances(data.item, after)
 	):
 		frappe.throw(_("الرصيد أو تكلفة الوحدة لا يطابقان الحركة المسجلة على الجهاز."))
+	if (
+		doctype == COUNT
+		and data.standard_rate
+		and frappe.db.exists(
+			"Item Standard Cost",
+			{"item_code": item.name, "company": company.name, "revaluation_entry": doc.name},
+		)
+	):
+		frappe.throw(_("لا يمكن تغيير التكلفة المعيارية من الجرد المحلي."))
 	if doctype == COUNT and data.reason:
 		doc.add_comment(text=data.reason)
 	return finish_posting(key, doctype, doc.name, data.operation, data.company)
