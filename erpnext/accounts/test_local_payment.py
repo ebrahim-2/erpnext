@@ -49,6 +49,34 @@ class TestLocalPayment(ERPNextTestSuite):
 			outstanding="200",
 		)
 
+	def test_supplier_follow_up(self):
+		from erpnext.accounts import local_schedule
+
+		doc = frappe.get_doc("Purchase Invoice", self.invoice)
+		payload = dict(
+			self.common,
+			task="schedule",
+			payable=True,
+			source=self.source,
+			against="",
+			code="INR",
+			currency="INR",
+			operation=str(uuid4()),
+			rows=[{"amount": "200", "date": today()}],
+		)
+		ack = local_schedule.record(payload)
+		self.assertEqual(ack, local_schedule.record(payload))
+		self.assertTrue(
+			any(
+				r["payable"] and r["invoice"] == self.invoice
+				for r in local_schedule.snapshot(self.org)["items"]
+			)
+		)
+		self.assertEqual(doc.reload().outstanding_amount, 200)
+		self.assertRaises(
+			frappe.ValidationError, local_schedule.record, payload | {"operation": str(uuid4())}
+		)
+
 	def test_partial_and_reverse(self):
 		self.assertIn(self.invoice, [r.name for r in local_payment.snapshot(self.org)])
 		result = local_payment.post(**self.args)

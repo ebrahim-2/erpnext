@@ -15,7 +15,7 @@ from erpnext.accounts.party import get_party_account
 RECORD = "Remittance Record"
 PAYMENT = "Payment Entry"
 JOURNAL = "Journal Entry"
-CLOSED = {"ملغاة", "مرتجعة"}
+CLOSED = {"ملغاة", "مرفوضة", "مرتجعة"}
 DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 
@@ -90,7 +90,7 @@ class RemittanceRecord(Document):
 	def validate_status(self):
 		before = self.get_doc_before_save()
 		if before and before.status in CLOSED and self.status != before.status:
-			frappe.throw(_("لا يمكن إعادة فتح حوالة ملغاة أو مرتجعة."))
+			frappe.throw(_("لا يمكن إعادة فتح حوالة ملغاة أو مرفوضة أو مرتجعة."))
 		if before and before.status == "تم الاستلام" and self.status not in ("تم الاستلام", "مرتجعة"):
 			frappe.throw(_("بعد الاستلام يمكن تسجيل الإرجاع فقط."))
 		if (
@@ -98,7 +98,7 @@ class RemittanceRecord(Document):
 			and (not before or self.status != before.status)
 			and not (self.close_reason or "").strip()
 		):
-			frappe.throw(_("اكتب سبب الإرجاع أو الإلغاء."))
+			frappe.throw(_("اكتب سبب الإرجاع أو الرفض أو الإلغاء."))
 		if self.status in CLOSED or self.status == "تم الاستلام":
 			self.follow_up_date = None
 		if self.follow_up_date and getdate(self.follow_up_date) < getdate(self.posting_date):
@@ -119,7 +119,7 @@ class RemittanceRecord(Document):
 
 	def validate_payment(self, payment):
 		if self.status in CLOSED:
-			frappe.throw(_("لا يمكن ربط حوالة ملغاة أو مرتجعة بسند."))
+			frappe.throw(_("لا يمكن ربط حوالة ملغاة أو مرفوضة أو مرتجعة بسند."))
 		incoming = self.direction == "واردة"
 		if incoming and self.status != "تم الاستلام":
 			frappe.throw(_("أكّد استلام الحوالة الواردة قبل ربطها بسند قبض."))
@@ -236,3 +236,101 @@ def create_draft(name: str, modified: str, account: str, kind: str, expense: str
 	doc.set(field, voucher.name)
 	doc.save()
 	return voucher.name
+
+
+@frappe.whitelist()
+def reconcile_network(company: str, network: str, from_date: str, to_date: str):
+	"""Compare network activity with readable, submitted payment and expense vouchers."""
+	from collections import defaultdict
+	from decimal import Decimal
+
+	from erpnext.accounts.local_balances import _can_read
+
+	_read("Company", company)
+	fields = [
+		"name",
+		"network",
+		"direction",
+		"reference_no",
+		"status",
+		"sent_currency",
+		"sent_amount",
+		"received_currency",
+		"received_amount",
+		"payment_entry",
+		"fee_currency",
+		"fee",
+		"fee_entry",
+	]
+	if not _can_read(RECORD, fields):
+		raise frappe.PermissionError
+	if (
+		not network.strip()
+		or not from_date
+		or not to_date
+		or not 0 <= (getdate(to_date) - getdate(from_date)).days <= 365
+	):
+		frappe.throw(_("اختر شبكة وفترة لا تتجاوز سنة."))
+	rows = frappe.get_list(
+		RECORD,
+		filters={"company": company, "posting_date": ["between", [from_date, to_date]]},
+		fields=fields,
+		limit=0,
+		order_by="posting_date,name",
+	)
+	rows = [row for row in rows if _normalized(row.network) == _normalized(network)]
+
+	def posted(dt, field):
+		names = [row[field] for row in rows if row[field]]
+		if not names or not frappe.has_permission(dt, "read"):
+			return set()
+		return set(
+			frappe.get_list(
+				dt, filters={"company": company, "name": ["in", names], "docstatus": 1}, pluck="name", limit=0
+			)
+		)
+
+	payments = posted(PAYMENT, "payment_entry")
+	fees = posted(JOURNAL, "fee_entry")
+	totals = defaultdict(lambda: defaultdict(Decimal))
+	issues = []
+	for row in rows:
+
+		def review(reason, record=row):
+			issues.append({"name": record.name, "reference": record.reference_no, "reason": reason})
+
+		if row.status in CLOSED:
+			if row.payment_entry in payments or row.fee_entry in fees:
+				review(_("حوالة مغلقة مرتبطة بمستند معتمد"))
+			continue
+		if row.direction == "واردة" and row.status != "تم الاستلام":
+			review(_("بانتظار الاستلام"))
+		else:
+			incoming = row.direction == "واردة"
+			code = row.received_currency if incoming else row.sent_currency
+			amount = Decimal(str(row.received_amount if incoming else row.sent_amount))
+			key = "received" if incoming else "sent"
+			totals[code][key] += amount
+			if row.payment_entry in payments:
+				totals[code][key + "_posted"] += amount
+			else:
+				review(_("لا يظهر سند معتمد"))
+		if row.fee:
+			totals[row.fee_currency]["fees"] += Decimal(str(row.fee))
+			if row.fee_entry in fees:
+				totals[row.fee_currency]["fees_posted"] += Decimal(str(row.fee))
+			else:
+				review(_("لا يظهر قيد عمولة معتمد"))
+	return {
+		"rows": [
+			{
+				"currency": code,
+				**{
+					key: format(values[key], "f")
+					for key in ("received", "sent", "fees", "received_posted", "sent_posted", "fees_posted")
+				},
+			}
+			for code, values in sorted(totals.items())
+		],
+		"issues": issues,
+	}

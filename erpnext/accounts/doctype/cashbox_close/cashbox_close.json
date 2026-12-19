@@ -7,7 +7,7 @@
  "field_order": [
   "company", "account", "posting_date", "shift_name", "currency",
   "count_section", "count_input", "counted_amount", "expected_amount", "difference", "notes",
-  "counted_by", "approved_by", "approved_at", "close_key", "amended_from"
+  "counted_by", "approved_by", "approved_at", "handover_to","received_at","close_key", "amended_from"
  ],
  "fields": [
   {"fieldname":"company","label":"الشركة","fieldtype":"Link","options":"Company","reqd":1,"in_standard_filter":1},
@@ -24,12 +24,14 @@
   {"fieldname":"counted_by","label":"سجّل الجرد","fieldtype":"Link","options":"User","read_only":1,"no_copy":1},
   {"fieldname":"approved_by","label":"اعتمد الإقفال","fieldtype":"Link","options":"User","read_only":1,"no_copy":1},
   {"fieldname":"approved_at","label":"وقت الاعتماد","fieldtype":"Datetime","read_only":1,"no_copy":1},
+  {"fieldname":"handover_to","label":"أمين الصندوق المستلم","fieldtype":"Link","options":"User","no_copy":1,"description":"اختياري. يؤكد المستلم المبلغ من حسابه بعد اعتماد الإقفال."},
+  {"fieldname":"received_at","label":"وقت استلام الوردية","fieldtype":"Datetime","no_copy":1,"read_only":1},
   {"fieldname":"close_key","label":"معرّف الإقفال","fieldtype":"Data","hidden":1,"read_only":1,"no_copy":1,"print_hide":1,"unique":1},
   {"fieldname":"amended_from","label":"تعديل على","fieldtype":"Link","options":"Cashbox Close","read_only":1,"no_copy":1,"print_hide":1}
  ],
  "is_submittable":1,
  "links": [],
- "modified": "2026-12-17 17:50:00.000000",
+ "modified": "2026-12-19 09:35:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Cashbox Close",

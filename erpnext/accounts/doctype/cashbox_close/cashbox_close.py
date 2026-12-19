@@ -54,6 +54,18 @@ class CashboxClose(Document):
 				frappe.throw(_("يتجاوز المبلغ دقة النظام."))
 			self.set(field, float(value))
 
+		self.received_at = None
+		if self.handover_to:
+			user = frappe.get_doc("User", self.handover_to)
+			user.check_permission("read")
+			if (
+				account.account_type != "Cash"
+				or not user.enabled
+				or user.user_type != "System User"
+				or self.handover_to == frappe.session.user
+				and self.docstatus == 0
+			):
+				frappe.throw(_("اختر موظفًا آخر لاستلام الصندوق النقدي."))
 		self.close_key = None
 		self.approved_at = self.approved_by = None
 		self.counted_by = frappe.session.user
@@ -67,6 +79,7 @@ class CashboxClose(Document):
 			"account",
 			"currency",
 			"shift_name",
+			"handover_to",
 			"posting_date",
 			"expected_amount",
 			"counted_amount",
@@ -84,4 +97,28 @@ class CashboxClose(Document):
 		self.approved_at = now_datetime()
 
 	def on_cancel(self):
+		if self.get_doc_before_save().received_at:
+			frappe.throw(_("لا يمكن إلغاء جرد تسلّمه موظف آخر."))
 		self.db_set("close_key", None)
+
+
+@frappe.whitelist(methods=["POST"])
+def accept_handover(name: str, amount: str):
+	"""Only the designated cashier may acknowledge a reviewed, submitted count."""
+	doc = frappe.get_doc("Cashbox Close", name, for_update=True)
+	doc.check_permission("read")
+	doc.check_permission("write")
+	frappe.get_doc("Company", doc.company).check_permission("read")
+	frappe.get_doc("Account", doc.account).check_permission("read")
+	if doc.docstatus != 1 or doc.handover_to != frappe.session.user or doc.counted_by == frappe.session.user:
+		raise frappe.PermissionError
+	value = amount.strip().replace("٫", ".")
+	if not re.fullmatch(r"\d{1,15}(?:\.\d{1,6})?", value) or Decimal(value) != Decimal(
+		str(doc.counted_amount)
+	):
+		frappe.throw(_("المبلغ لا يطابق الجرد. راجع مسؤول الوردية قبل الاستلام."))
+	if not doc.received_at:
+		# Acknowledge only the timestamp on the locked count. The next cashier
+		# has write permission but may not submit or revise the manager's close.
+		doc.db_set("received_at", now_datetime(), notify=True)
+	return str(doc.received_at)

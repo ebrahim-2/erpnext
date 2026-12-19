@@ -10,6 +10,29 @@ frappe.ui.form.on("Cashbox Close", {
 		}));
 	},
 	refresh(frm) {
+		if (frm.doc.docstatus === 1 && frm.doc.handover_to === frappe.session.user && !frm.doc.received_at) {
+			frm.add_custom_button("تأكيد استلام الوردية", () =>
+				frappe.prompt(
+					[
+						{
+							fieldname: "amount",
+							fieldtype: "Data",
+							label: "المبلغ المستلم · " + frm.doc.currency,
+							reqd: 1,
+						},
+					],
+					async ({ amount }) => {
+						await frappe.xcall(
+							"erpnext.accounts.doctype.cashbox_close.cashbox_close.accept_handover",
+							{ name: frm.doc.name, amount }
+						);
+						await frm.reload_doc();
+					},
+					"استلام الصندوق",
+					"تأكيد الاستلام"
+				)
+			);
+		}
 		frm.fields_dict.count_input.$input?.attr({ inputmode: "decimal", dir: "ltr" });
 		frm.set_intro(
 			"الجرد يطابق الرصيد الفعلي مع رصيد الحساب حتى تاريخ الجرد وقت الحفظ. لا يوقف الترحيل ولا يعدّل الرصيد. احفظ المسودة لمراجعة الفرق قبل الاعتماد.",

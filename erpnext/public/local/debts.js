@@ -355,18 +355,18 @@ export function setupDebts({ vault, el, row, currency, today, notice, render, sy
 					.filter(Boolean)
 					.join(" · ");
 				row(details, r.name, caption, fmt(r.remaining, r.currency), late ? "review" : "");
-				if (!payable)
-					scheduleForm(details, r, {
-						vault,
-						render,
-						notice,
-						sync,
-						today,
-						expired,
-						number,
-						add,
-						fmt,
-					});
+				scheduleForm(details, r, {
+					payable,
+					vault,
+					render,
+					notice,
+					sync,
+					today,
+					expired,
+					number,
+					add,
+					fmt,
+				});
 				if (payable || r.local || warnings.length) continue;
 				const copy = add(details, "button", "نسخ تذكير بالسداد");
 				copy.type = "button";
@@ -424,6 +424,7 @@ const iso = (s) =>
 	new Date(s).toISOString().slice(0, 10) === s;
 export function validateSchedule(b) {
 	if (
+		(b.payable !== undefined && typeof b.payable !== "boolean") ||
 		!iso(b.date) ||
 		!Array.isArray(b.rows) ||
 		!b.rows.length ||
@@ -446,7 +447,7 @@ export function validateSchedule(b) {
 }
 export function scheduleLabel(b) {
 	return (
-		"خطة تحصيل · " +
+		(b.payable ? "خطة سداد · " : "خطة تحصيل · ") +
 		(b.against || b.source.slice(0, 8)) +
 		" · عدد الأقساط " +
 		b.rows.length +
@@ -477,19 +478,27 @@ export function installments(value, count, date, precision) {
 		};
 	});
 }
-function plans(state, r) {
+function plans(state, r, payable) {
 	const { data, queue } = state;
-	const known = (data.schedule?.items || []).filter((p) => p.invoice === r.against);
+	const known = (data.schedule?.items || []).filter(
+		(p) => !!p.payable === payable && p.invoice === r.against
+	);
 	const pending = queue.filter(
 		(q) =>
 			q.body.task === "schedule" &&
+			!!q.body.payable === payable &&
 			!q.resolved &&
 			!q.included &&
 			((q.body.against && q.body.against === r.against) ||
 				(q.body.source && q.body.source === r.source) ||
 				(q.body.source &&
 					r.against &&
-					queue.some((p) => p.body.operation === q.body.source && p.invoice === r.against)))
+					queue.some(
+						(p) =>
+							p.body.operation === q.body.source &&
+							p.body.kind === (payable ? "purchase" : "sale") &&
+							p.invoice === r.against
+					)))
 	);
 	return [
 		...known,
@@ -501,11 +510,15 @@ function plans(state, r) {
 		),
 	];
 }
-function scheduleForm(parent, r, { vault, render, notice, sync, today, expired, number, add, fmt }) {
-	if (!vault.state.data.schedule?.enabled || !vault.state.data.books?.can_read_ledger) return;
-	const existing = plans(vault.state, r);
+function scheduleForm(parent, r, { payable, vault, render, notice, sync, today, expired, number, add, fmt }) {
+	if (
+		!vault.state.data.schedule?.[payable ? "payable" : "enabled"] ||
+		!vault.state.data.books?.can_read_ledger
+	)
+		return;
+	const existing = plans(vault.state, r, payable);
 	const details = add(parent, "details");
-	add(details, "summary", "أقساط التحصيل · " + r.name);
+	add(details, "summary", (payable ? "أقساط السداد · " : "أقساط التحصيل · ") + r.name);
 	if (existing.length) {
 		for (const p of existing)
 			add(
@@ -513,7 +526,7 @@ function scheduleForm(parent, r, { vault, render, notice, sync, today, expired, 
 				"small",
 				(p.date <= today() ? "حان الموعد · " : "") + p.date + " · " + p.description
 			);
-		add(details, "small", "تذكيرات شخصية. راجع الرصيد قبل التحصيل وأغلق المهمة بعد السداد.");
+		add(details, "small", "تذكيرات شخصية. راجع الرصيد قبل الدفع أو التحصيل وأغلق المهمة بعد السداد.");
 		return;
 	}
 	const count = add(add(details, "label", "عدد الأقساط الشهرية"), "input");
@@ -524,7 +537,7 @@ function scheduleForm(parent, r, { vault, render, notice, sync, today, expired, 
 	start.min = today();
 	start.value = r.due > today() ? r.due : today();
 	const preview = add(details, "div");
-	const save = add(details, "button", "حفظ تذكيرات التحصيل");
+	const save = add(details, "button", payable ? "حفظ تذكيرات السداد" : "حفظ تذكيرات التحصيل");
 	save.type = "button";
 	add(details, "small", "تنشئ الخطة مهام شخصية ولا تغيّر موعد استحقاق الفاتورة أو رصيدها.");
 	let selected;
@@ -555,8 +568,8 @@ function scheduleForm(parent, r, { vault, render, notice, sync, today, expired, 
 			const rows = selected;
 			await vault.commit((s) => {
 				if (
-					plans(s, r).length ||
-					!invoices(s, false).rows.some(
+					plans(s, r, payable).length ||
+					!invoices(s, payable).rows.some(
 						(a) =>
 							a.source === r.source &&
 							a.against === r.against &&
@@ -567,6 +580,7 @@ function scheduleForm(parent, r, { vault, render, notice, sync, today, expired, 
 					throw new RangeError("تغيّر الرصيد. راجع الخطة.");
 				const b = {
 					task: "schedule",
+					...(payable ? { payable: true } : {}),
 					actor: s.data.user,
 					company: s.data.company,
 					currency: s.data.currency,
@@ -584,7 +598,7 @@ function scheduleForm(parent, r, { vault, render, notice, sync, today, expired, 
 			notice("حُفظت التذكيرات على الجهاز.");
 			sync();
 		} catch (error) {
-			notice(error instanceof RangeError ? error.message : "تعذّر حفظ خطة التحصيل.");
+			notice(error instanceof RangeError ? error.message : "تعذّر حفظ خطة الأقساط.");
 			save.disabled = false;
 		}
 	};

@@ -25,6 +25,29 @@ class TestRemittanceRecord(ERPNextTestSuite):
 			"sent_amount": 100,
 		}
 
+	def test_rejection_and_network_check(self):
+		from erpnext.accounts.doctype.remittance_record.remittance_record import reconcile_network
+
+		doc = frappe.get_doc(
+			self.values | dict(direction="صادرة", fee=5, fee_currency="USD", network=frappe.generate_hash())
+		).insert()
+
+		def check():
+			return reconcile_network(doc.company, doc.network, today(), today())
+
+		result = check()
+		self.assertEqual(len(result["issues"]), 2)
+		self.assertEqual({r["currency"] for r in result["rows"]}, {"INR", "USD"})
+		doc.status = "مرفوضة"
+		self.assertRaises(frappe.ValidationError, doc.save)
+		doc.reload()
+		doc.status = "مرفوضة"
+		doc.close_reason = "رفضت الشبكة"
+		doc.save()
+		self.assertFalse(check()["rows"])
+		doc.status = "قيد المتابعة"
+		self.assertRaises(frappe.ValidationError, doc.save)
+
 	def test_record_does_not_change_balances(self):
 		company = self.values["company"]
 		before = get_overview(company)

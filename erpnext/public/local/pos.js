@@ -159,7 +159,7 @@ export function scanItem(scan, rows, items, catalog, append, number) {
 		if (!code) return;
 		const keys = new Set(
 			(catalog?.items || [])
-				.filter((i) => i.barcodes.some((b) => b.barcode === code && b.unit === i.stock_uom))
+				.filter((i) => i.barcodes.some((b) => b.barcode === code))
 				.map((i) => i.name)
 		);
 		const matches = items.filter((i) => i.name === code || i.barcode === code || keys.has(i.name));
@@ -170,10 +170,22 @@ export function scanItem(scan, rows, items, catalog, append, number) {
 			scan.reportValidity();
 			return;
 		}
+		const record = catalog?.items.find((i) => i.name === matches[0].name);
+		const barcodes = record?.barcodes.filter((b) => b.barcode === code) || [];
+		const pack = record?.units?.find((u) => u.unit === barcodes[0]?.unit);
+		if (
+			barcodes.length > 1 ||
+			(barcodes.length && barcodes[0].unit !== record.stock_uom && (!pack || code === record.name))
+		) {
+			scan.setCustomValidity("تحقّق من وحدة الباركود.");
+			scan.reportValidity();
+			return;
+		}
+		const increment = pack?.factor || "1";
 		if (item) {
 			const qty = item.closest("fieldset").querySelector("[name=qty]");
 			try {
-				qty.value = money(units(number(qty.value)) + 1000000n).replace(/\.?0+$/, "");
+				qty.value = money(units(number(qty.value)) + units(increment)).replace(/\.?0+$/, "");
 			} catch {
 				qty.focus();
 				return;
@@ -185,9 +197,19 @@ export function scanItem(scan, rows, items, catalog, append, number) {
 				item = rows.lastElementChild.querySelector("[name=code]");
 			}
 			item.value = matches[0].name;
+			item.closest("fieldset").querySelector("[name=qty]").value = increment;
 			item.dispatchEvent(new Event("change", { bubbles: true }));
 		}
 		scan.value = "";
 		scan.dispatchEvent(new Event("input", { bubbles: true }));
 	};
+}
+
+export function priceOptions(item, party, day) {
+	const prices = (item?.prices || []).filter(
+		(p) => (!p.customer || p.customer === party) && p.start <= day && (!p.end || day <= p.end)
+	);
+	return prices.sort(
+		(a, b) => Number(b.default) - Number(a.default) || Number(!!b.customer) - Number(!!a.customer)
+	);
 }

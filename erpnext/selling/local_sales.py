@@ -131,7 +131,7 @@ def snapshot(
 		if can_read_sales
 		else []
 	)
-	_add_reference_prices(items, currency)
+	_add_reference_prices(items, currency, customers[:5000])
 	_add_stock(items, company)
 	for row in items:
 		row["unit"] = _(row.stock_uom)
@@ -304,32 +304,72 @@ def _add_stock(items, company):
 		by_code[row.item_code]["stock"] = row.quantity
 
 
-def _add_reference_prices(items, currency):
-	"""Show the general list price only. Never send this estimate back as an invoice rate."""
-	price_list = frappe.db.get_single_value("Selling Settings", "selling_price_list")
-	if not items or not price_list or not frappe.has_permission("Item Price"):
+def _add_reference_prices(items, currency, customers=None):
+	"""Cache eligible base-unit suggestions. Cashiers still review explicit invoice rates."""
+	from erpnext.accounts.local_balances import _can_read
+
+	fields = [
+		"name",
+		"item_code",
+		"price_list",
+		"uom",
+		"price_list_rate",
+		"customer",
+		"valid_from",
+		"valid_upto",
+	]
+	if not items or not _can_read("Item Price", fields) or not frappe.has_permission("Price List"):
 		return
+	default = frappe.db.get_single_value("Selling Settings", "selling_price_list")
+	allowed = frappe.get_list(
+		"Price List", filters={"currency": currency, "selling": 1, "enabled": 1}, pluck="name", limit=0
+	)
+	if not allowed:
+		return
+	visible = {r.name for r in customers or []}
 	by_code = {item.name: item for item in items}
 	prices = frappe.get_list(
 		"Item Price",
 		filters={
-			"price_list": price_list,
+			"price_list": ["in", allowed],
 			"item_code": ["in", list(by_code)],
 			"currency": currency,
 			"selling": 1,
-			"customer": ["is", "not set"],
 			"batch_no": ["is", "not set"],
 			"packing_unit": 0,
 			"valid_from": ["<=", today()],
 		},
-		fields=["item_code", "uom", "price_list_rate", "valid_upto"],
-		order_by="valid_from desc, modified desc",
+		fields=fields,
+		order_by="valid_from desc, modified desc, name",
 		limit_page_length=20000,
 	)
+	seen = set()
 	for price in prices:
 		item = by_code[price.item_code]
-		if item.stock_uom == price.uom and (not price.valid_upto or getdate(price.valid_upto) >= getdate()):
-			item.setdefault("reference", price.price_list_rate)
+		key = (item.name, price.price_list, price.customer or "")
+		if (
+			key in seen
+			or item.stock_uom != price.uom
+			or (price.valid_upto and getdate(price.valid_upto) < getdate())
+			or (price.customer and price.customer not in visible)
+			or not price.price_list_rate
+			or price.price_list_rate <= 0
+		):
+			continue
+		seen.add(key)
+		item.setdefault("prices", []).append(
+			dict(
+				name=price.name,
+				list=price.price_list,
+				customer=price.customer or "",
+				rate=format(Decimal(str(price.price_list_rate)), "f"),
+				start=str(price.valid_from),
+				end=str(price.valid_upto or ""),
+				default=price.price_list == default,
+			)
+		)
+		if price.price_list == default and not price.customer:
+			item["reference"] = price.price_list_rate
 
 
 def _validate_lines(lines):

@@ -98,3 +98,25 @@ it("counts denominations with exact currency precision", () => {
   for (const bad of ["100", "1 × -1", "0.005 x 5", "1 x 1.5"])
     assert.throws(() => denominationTotal(bad, 2, (v) => v));
 });
+
+it("restricts price suggestions to active lists and the selected customer", async () => {
+  const { priceOptions } = await import("../../public/local/pos.js");
+  const common = { start: "2026-01-01", default: true };
+  const item = {
+    prices: [
+      { ...common, rate: "100" },
+      { ...common, customer: "M", rate: "85" },
+      { ...common, customer: "N", rate: "75" },
+      { ...common, rate: "5", end: "2026-01-15" },
+      { ...common, rate: "70", default: false },
+    ],
+  };
+  assert.deepEqual(
+    priceOptions(item, "M", "2026-01-20").map((p) => p.rate),
+    ["85", "100", "70"]
+  );
+  assert.deepEqual(
+    priceOptions(item, "", "2026-01-20").map((p) => p.rate),
+    ["100", "70"]
+  );
+});

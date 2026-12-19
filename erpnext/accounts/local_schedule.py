@@ -16,23 +16,25 @@ from erpnext.selling import local_sales
 
 PREFIX = "قسط تحصيل · "
 INVOICE = "Sales Invoice"
+PURCHASE = "Purchase Invoice"
+SUPPLIER_PREFIX = "قسط سداد · "
 
 
-def _can_list_plans():
+def _can_list_plans(invoice_type=INVOICE):
 	return _can_read(
 		"ToDo", ["reference_type", "reference_name", "description", "date", "allocated_to", "status"]
-	) and _can_read(INVOICE, ["outstanding_amount", "company"])
+	) and _can_read(invoice_type, ["outstanding_amount", "company"])
 
 
-def _plans(company, invoice=None):
-	if not _can_list_plans():
+def _plans(company, invoice=None, invoice_type=INVOICE):
+	if not _can_list_plans(invoice_type):
 		return []
 	filters = {
-		"reference_type": INVOICE,
+		"reference_type": invoice_type,
 		"allocated_to": frappe.session.user,
 		"owner": frappe.session.user,
 		"status": "Open",
-		"description": ["like", PREFIX + "%"],
+		"description": ["like", (SUPPLIER_PREFIX if invoice_type == PURCHASE else PREFIX) + "%"],
 	}
 	if invoice:
 		filters["reference_name"] = invoice
@@ -47,7 +49,7 @@ def _plans(company, invoice=None):
 		return []
 	visible = set(
 		frappe.get_list(
-			INVOICE,
+			invoice_type,
 			filters={
 				"company": company,
 				"docstatus": 1,
@@ -65,6 +67,7 @@ def _plans(company, invoice=None):
 				{
 					"name": t.name,
 					"invoice": t.reference_name,
+					"payable": invoice_type == PURCHASE,
 					"date": str(t.date),
 					"description": t.description,
 				}
@@ -78,7 +81,17 @@ def snapshot(company):
 		and frappe.has_permission("ToDo", "create")
 		and _can_read(INVOICE, ["outstanding_amount", "company", "customer", "party_account_currency"])
 	)
-	return {"enabled": enabled, "items": _plans(company) if enabled else []}
+	payable = (
+		_can_list_plans(PURCHASE)
+		and frappe.has_permission("ToDo", "create")
+		and _can_read(PURCHASE, ["outstanding_amount", "company", "supplier", "party_account_currency"])
+	)
+	return {
+		"enabled": enabled,
+		"payable": payable,
+		"items": (_plans(company) if enabled else [])
+		+ (_plans(company, invoice_type=PURCHASE) if payable else []),
+	}
 
 
 def _day(value):
@@ -118,10 +131,11 @@ def record(payload: dict):
 	if b.actor != frappe.session.user or b.actor == "Guest":
 		raise frappe.PermissionError
 	if (
-		set(b)
+		set(b) - {"payable"}
 		!= {"task", "actor", "company", "operation", "date", "currency", "source", "against", "code", "rows"}
+		or not isinstance(b.get("payable", False), bool)
 		or b.task != "schedule"
-		or not all(isinstance(v, str) and len(v) <= 255 for k, v in b.items() if k != "rows")
+		or not all(isinstance(v, str) and len(v) <= 255 for k, v in b.items() if k not in ("rows", "payable"))
 		or bool(b.source) == bool(b.against)
 	):
 		frappe.throw(_("راجع بيانات الفاتورة."))
@@ -129,12 +143,20 @@ def record(payload: dict):
 	key, digest, previous = local_sales._check_receipt(b.actor, b.operation, "ToDo", payload)
 	if previous:
 		return previous
-	if not _can_list_plans() or not _can_read(
-		INVOICE, ["company", "customer", "posting_date", "outstanding_amount", "party_account_currency"]
+	invoice_type = PURCHASE if b.payable else INVOICE
+	if not _can_list_plans(invoice_type) or not _can_read(
+		invoice_type,
+		[
+			"company",
+			"supplier" if b.payable else "customer",
+			"posting_date",
+			"outstanding_amount",
+			"party_account_currency",
+		],
 	):
 		raise frappe.PermissionError
-	name = b.against or local_sales.original_posting(b.actor, b.source, INVOICE, b.company)
-	doc = frappe.get_doc(INVOICE, name, for_update=True)
+	name = b.against or local_sales.original_posting(b.actor, b.source, invoice_type, b.company)
+	doc = frappe.get_doc(invoice_type, name, for_update=True)
 	doc.check_permission("read")
 	start = _day(b.date)
 	total = _validate_plan(b.rows, start, get_currency_precision())
@@ -146,14 +168,14 @@ def record(payload: dict):
 		or not getdate(doc.posting_date) <= start <= getdate(today())
 		or b.code != (doc.party_account_currency or doc.currency)
 		or total != Decimal(str(doc.outstanding_amount))
-		or _plans(b.company, name)
+		or _plans(b.company, name, invoice_type)
 	):
-		frappe.throw(_("تغيّر الرصيد أو توجد خطة تحصيل لهذه الفاتورة. راجع الأقساط."))
+		frappe.throw(_("تغيّر الرصيد أو توجد خطة أقساط لهذه الفاتورة. راجع الأقساط."))
 	local_sales._reserve(key, digest)
 	first = None
 	for index, row in enumerate(b.rows, 1):
 		description = (
-			PREFIX
+			(SUPPLIER_PREFIX if b.payable else PREFIX)
 			+ f"{index}/{len(b.rows)} · {row['amount']} "
 			+ {
 				"YER": "ريال يمني قديم",
@@ -167,7 +189,7 @@ def record(payload: dict):
 				"doctype": "ToDo",
 				"date": row["date"],
 				"description": description,
-				"reference_type": INVOICE,
+				"reference_type": invoice_type,
 				"reference_name": name,
 				"allocated_to": b.actor,
 				"assigned_by": b.actor,

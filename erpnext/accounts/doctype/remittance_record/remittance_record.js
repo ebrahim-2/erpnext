@@ -44,7 +44,7 @@ frappe.ui.form.on("Remittance Record", {
 		const doc = frm.doc;
 		const incoming = doc.direction === "واردة";
 		const open = ["قيد المتابعة", "جاهزة للاستلام"].includes(doc.status);
-		const closed = ["مرتجعة", "ملغاة"].includes(doc.status);
+		const closed = ["مرتجعة", "مرفوضة", "ملغاة"].includes(doc.status);
 		frm.set_intro(
 			"الحوالة للمتابعة. راجع كل مسودة واعتمدها في شاشة السند أو القيد لتحديث الرصيد.",
 			"blue"

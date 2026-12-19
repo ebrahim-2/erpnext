@@ -25,6 +25,27 @@ class TestCashboxClose(ERPNextTestSuite):
 			r for r in get_overview(self.args["company"])["accounts"] if r.name == self.args["account"]
 		)
 
+	def test_cash_handover(self):
+		from erpnext.accounts.doctype.cashbox_close.cashbox_close import accept_handover
+
+		user = frappe.get_doc(
+			dict(
+				doctype="User",
+				email="shift-" + frappe.generate_hash(length=8) + "@example.com",
+				first_name="Handover",
+				send_welcome_email=0,
+				roles=[{"role": "Accounts User"}],
+			)
+		).insert()
+		doc = frappe.get_doc(self.args | {"handover_to": user.name}).insert()
+		doc.submit()
+		self.assertRaises(frappe.PermissionError, accept_handover, doc.name, "123.5")
+		with self.set_user(user.name):
+			self.assertRaises(frappe.ValidationError, accept_handover, doc.name, "٠")
+			stamp = accept_handover(doc.name, "١٢٣٫٥")
+			self.assertEqual(accept_handover(doc.name, str(doc.counted_amount)), stamp)
+		self.assertRaises(frappe.ValidationError, doc.reload().cancel)
+
 	def test_count_does_not_change_balance(self):
 		before = self.account()
 		doc = frappe.get_doc(

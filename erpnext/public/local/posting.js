@@ -1,3 +1,4 @@
+import { priceOptions } from "./pos.js";
 import { scanItem, cashInputs, cashboxes, cashSummary, verifyCash } from "./pos.js";
 import { orderDetails, orderModes, orderForm, verifyOrder } from "./orders.js";
 import {
@@ -487,6 +488,7 @@ export function setupPosting({
 				items.map((r) => ({ name: r.name, label: r.item_name + " · " + (r.local ? "محلي" : r.name) }))
 			);
 			const unit = add(line, "small");
+			const choices = add(line, "div");
 			const values = pair(line);
 			const qty = field(values, "الكمية", "qty", null, "1"),
 				rate = field(values, "سعر الوحدة", "rate");
@@ -515,11 +517,48 @@ export function setupPosting({
 						: books().stock_account || "راجع حساب المخزون المستلم غير المفوتر."
 					: "";
 			};
+			let suggested = "";
+			function prices(reset = false) {
+				choices.replaceChildren();
+				const record = stockData?.items.find((r) => r.name === current?.name);
+				for (const pack of record?.units || []) {
+					if (pack.unit === record.stock_uom) continue;
+					button(
+						choices,
+						"إضافة " + pack.label + " · " + pack.factor + " " + unit.textContent,
+						() => {
+							try {
+								qty.value = money(
+									units(number(qty.value) || "0") + units(pack.factor)
+								).replace(/\.?0+$/, "");
+								qty.dispatchEvent(new Event("input", { bubbles: true }));
+							} catch {
+								qty.focus();
+							}
+						}
+					);
+				}
+				const options = sale && !foreign() ? priceOptions(current, party.value, date.value) : [];
+				function price(p) {
+					return p.default && !p.customer ? String(current.reference ?? p.rate) : p.rate;
+				}
+				if (reset || !rate.value || (suggested && rate.value === suggested)) {
+					suggested = options[0]?.default ? price(options[0]) : "";
+					rate.value = suggested;
+				}
+				for (const p of options)
+					button(choices, p.list + (p.customer ? " · سعر العميل" : "") + " · " + price(p), () => {
+						rate.value = suggested = price(p);
+						rate.dispatchEvent(new Event("input", { bubbles: true }));
+					});
+			}
+			line.prices = prices;
 			item.onchange = () => {
 				current = items.find((r) => r.name === item.value);
 				unit.textContent = current?.unit || current?.stock_uom || "";
-				rate.value =
-					!foreign() && sale && current?.reference != null ? String(current.reference) : "";
+				prices(true);
+				if (!current?.prices && !foreign() && sale && current?.reference != null)
+					rate.value = String(current.reference);
 				line.updateAccount();
 				estimate();
 			};
@@ -542,6 +581,13 @@ export function setupPosting({
 			});
 		}
 		append();
+		const updatePrices = () => {
+			for (const line of rows.children) line.prices();
+			estimate();
+		};
+		party.addEventListener("change", updatePrices);
+		code.addEventListener("change", updatePrices);
+		date.onchange = updatePrices;
 		if (scan) scanItem(scan, rows, items, stockCatalog(vault.state), append, number);
 		button(panel, "إضافة صنف", append).dataset.addRow = "1";
 		{
@@ -666,6 +712,7 @@ export function setupPosting({
 		candidate,
 		reviewedRule;
 	function build() {
+		date.onchange = null;
 		panel.replaceChildren();
 		el("inputError").textContent = el("estimate").textContent = "";
 		const mode = selector.value;

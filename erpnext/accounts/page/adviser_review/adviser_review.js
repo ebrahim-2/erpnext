@@ -35,6 +35,7 @@ frappe.pages["adviser-review"].on_page_load = function (wrapper) {
 		change: refresh,
 	});
 	page.set_secondary_action("تحديث", refresh);
+	page.add_menu_item("مراجعة بيانات الافتتاح", () => reviewOpening(company.get_value()));
 	$(wrapper).on("show", refresh);
 
 	function row(label) {
@@ -131,6 +132,16 @@ frappe.pages["adviser-review"].on_page_load = function (wrapper) {
 					"Data Import",
 				]);
 			}
+			for (const [doctype, label, caption] of [
+				["Authorization Rule", "راجع حدود البيع والشراء ومستويات الاعتماد", "قواعد التفويض"],
+				["Workflow", "راجع اعتماد تغيير أسعار الصرف والمرتجعات قبل الترحيل", "مسارات الموافقة"],
+				["Branch Exchange Rate", "طابق أسعار الشراء والبيع لكل فرع", "أسعار الفروع"],
+				["Price List", "تأكد من عملة قوائم الجملة والتجزئة", "قوائم الأسعار"],
+				["Promotional Scheme", "راجع عروض الكميات المجانية عند الاتصال", "العروض"],
+				["Role Profile", "راجع أدوار كل موظف قبل تسليم جهازه", "ملفات الأدوار"],
+			]) {
+				if (frappe.model.can_read(doctype)) action(row(label), caption, ["List", doctype]);
+			}
 			if (frappe.model.can_read("User Permission")) {
 				action(row("تحقّق من وصول الموظفين إلى الشركة"), "صلاحيات المستخدمين", [
 					"List",
@@ -143,3 +154,65 @@ frappe.pages["adviser-review"].on_page_load = function (wrapper) {
 		}
 	}
 };
+
+async function reviewOpening(company) {
+	if (!company) return frappe.msgprint("اختر الشركة أولًا.");
+	const method = "erpnext.accounts.page.adviser_review.opening_review.";
+	const sheets = await frappe.xcall(method + "templates");
+	let file;
+	const dialog = new frappe.ui.Dialog({
+		title: "مراجعة بيانات الافتتاح · " + company,
+		fields: [
+			{
+				fieldname: "sheet",
+				fieldtype: "Select",
+				label: "نوع البيانات",
+				options: Object.keys(sheets).join("\n"),
+				reqd: 1,
+				onchange: () => {
+					if (file) {
+						file.value = "";
+						dialog.fields_dict.summary.$wrapper.empty();
+					}
+				},
+			},
+			{ fieldname: "input_area", fieldtype: "HTML" },
+			{ fieldname: "summary", fieldtype: "HTML" },
+		],
+		primary_action_label: "فحص دون استيراد",
+		async primary_action({ sheet }) {
+			const target = dialog.fields_dict.summary.$wrapper.empty();
+			const selected = file.files[0];
+			if (!selected || selected.size > 2000000) return frappe.msgprint("اختر ملف CSV حتى مليوني بايت.");
+			const text = await selected.text();
+			const data = await frappe.xcall(method + "preview", { company, sheet, text });
+			if (selected !== file.files[0]) return;
+			const line = (msg) => $("<p>").text(msg).appendTo(target);
+			line("السجلات " + data.count + " · الأخطاء " + data.errors + " · لم تُحفظ أي سجلات.");
+			for (const [n, msg] of data.issues) line(n ? "السطر " + n + " · " + msg : msg);
+			if (data.errors > 100) line("تظهر أول مئة مشكلة فقط.");
+			if (!data.errors)
+				for (const [code, label, n] of data.totals) line(label + " · " + n + " · " + code);
+		},
+	});
+	const input = dialog.fields_dict.input_area.$wrapper;
+	$("<p>")
+		.text(
+			"نموذج مراجعة فقط. استخدم قالب الاستيراد الأصلي بعد مطابقة المجاميع. لا تستورد الدين نفسه كرصيد وفاتورة."
+		)
+		.appendTo(input);
+	file = $('<input type="file" accept=".csv" aria-label="ملف المراجعة">').appendTo(input)[0];
+	file.onchange = () => dialog.fields_dict.summary.$wrapper.empty();
+	dialog.set_secondary_action_label("تنزيل نموذج المراجعة");
+	dialog.set_secondary_action(() => {
+		const sheet = dialog.get_value("sheet");
+		const link = document.createElement("a");
+		link.download = sheet + ".csv";
+		link.href = URL.createObjectURL(
+			new Blob(["\ufeff" + sheets[sheet] + "\r\n"], { type: "text/csv;charset=utf-8" })
+		);
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+	});
+	dialog.show();
+}

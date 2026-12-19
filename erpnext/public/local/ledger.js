@@ -446,12 +446,16 @@ function dependenciesFor(body, queue) {
 				queue.find(
 					(q) =>
 						q.invoice === body.against &&
-						q.body.kind === (body.kind === "payment" ? "purchase" : "sale")
+						q.body.kind === (body.kind === "payment" || body.payable ? "purchase" : "sale")
 				)?.body.operation);
 		if (origin) keys.push("invoice:" + origin);
 		else if (body.against)
 			keys.push(
-				JSON.stringify(["against", body.task === "schedule" ? "collection" : body.kind, body.against])
+				JSON.stringify([
+					"against",
+					body.task === "schedule" ? (body.payable ? "payment" : "collection") : body.kind,
+					body.against,
+				])
 			);
 	}
 	return keys;
