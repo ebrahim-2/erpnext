@@ -23,6 +23,14 @@ def _can_collect():
 	)
 
 
+def check_profile():
+	"""Block disabled work profiles at reconnect. Standard permissions still apply to every request."""
+	revoked = frappe.conf.get("local_revoked_profiles")
+	if revoked and frappe.get_request_header("X-ERPNext-Profile") in revoked:
+		frappe.local.response_headers["X-ERPNext-Profile-Revoked"] = "1"
+		raise frappe.PermissionError
+
+
 def _profile_access():
 	from erpnext.stock.local_inventory import can_access
 
@@ -48,6 +56,7 @@ def _company(company):
 
 @frappe.whitelist(methods=["GET"])
 def session():
+	check_profile()
 	_profile_access()
 	frappe.local.response_headers["Cache-Control"] = "private, no-store"
 	return {
@@ -70,15 +79,19 @@ def snapshot(
 		local_approval,
 		local_cash_count,
 		local_fx,
+		local_operations,
 		local_payment,
+		local_pos,
+		local_schedule,
 		local_settlement,
 		local_taxes,
 	)
 	from erpnext.accounts.local_balances import get_books
 	from erpnext.accounts.page.business_day.business_day import get_overview
-	from erpnext.selling import local_masters
+	from erpnext.selling import local_masters, local_orders
 	from erpnext.stock import local_inventory
 
+	check_profile()
 	_profile_access()
 	can_read_sales = frappe.has_permission(INVOICE) and frappe.has_permission("Customer")
 	currency = _company(company).default_currency
@@ -88,7 +101,7 @@ def snapshot(
 			filters={"disabled": 0},
 			fields=["name", "customer_name", "default_currency"],
 			order_by="modified desc, name",
-			limit_page_length=1001,
+			limit_page_length=5001,
 		)
 		if frappe.has_permission("Customer")
 		else []
@@ -102,7 +115,7 @@ def snapshot(
 			filters={"disabled": 0, "is_sales_item": 1, "has_variants": 0, "is_fixed_asset": 0},
 			fields=["name", "item_name", "stock_uom"],
 			order_by="modified desc, name",
-			limit_page_length=2001,
+			limit_page_length=10001,
 		)
 		if can_sell
 		else []
@@ -136,7 +149,7 @@ def snapshot(
 		"currency": currency,
 		"can_sell": can_sell,
 		"time_zone": get_system_timezone(),
-		"offline_hours": min(168, max(1, cint(frappe.conf.get("local_offline_hours", 24)))),
+		"offline_hours": min(720, max(1, cint(frappe.conf.get("local_offline_hours", 24)))),
 		"inventory": local_inventory.snapshot(company),
 		"cash_count": local_cash_count.snapshot(company) if books["can_read_ledger"] else None,
 		"masters": local_masters.snapshot(company),
@@ -148,11 +161,15 @@ def snapshot(
 		"payables": local_payment.snapshot(company) if books["permissions"]["payment"] else None,
 		"confirmed": _confirmed(company, pending or []),
 		"collections": _collection_snapshot(company) if can_read_sales and _can_collect() else None,
-		"customers": customers[:1000],
-		"items": items[:2000],
+		"customers": customers[:5000],
+		"items": items[:10000],
 		"recent": recent,
-		"limited": len(customers) > 1000 or len(items) > 2000,
+		"limited": len(customers) > 5000 or len(items) > 10000,
 	}
+	data["orders"] = local_orders.snapshot(company) if books["can_read_ledger"] else []
+	data["pos"] = local_pos.snapshot(company) if books["can_read_ledger"] else None
+	data["schedule"] = local_schedule.snapshot(company) if books["can_read_ledger"] else None
+	data["operations"] = local_operations.snapshot(data) if books["can_read_ledger"] else {}
 	data["settlement"] = (
 		local_settlement.snapshot(company, data["fx"]) if books["permissions"]["journal"] else None
 	)
@@ -167,6 +184,10 @@ def _compact(data, versions):
 	"""Re-evaluate permissions every time, omit unchanged large sections on the wire."""
 	result = dict(data, versions={})
 	for section in (
+		"orders",
+		"pos",
+		"schedule",
+		"operations",
 		"customers",
 		"items",
 		"books",
@@ -303,7 +324,7 @@ def _add_reference_prices(items, currency):
 		},
 		fields=["item_code", "uom", "price_list_rate", "valid_upto"],
 		order_by="valid_from desc, modified desc",
-		limit_page_length=4000,
+		limit_page_length=20000,
 	)
 	for price in prices:
 		item = by_code[price.item_code]
@@ -416,6 +437,7 @@ def finish_posting(key, doctype, name, operation, company, action="post"):
 
 
 def _check_receipt(actor, operation, doctype, payload):
+	check_profile()
 	key = _operation_key(actor, operation)
 	digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 	previous = frappe.db.get_value(
@@ -681,6 +703,7 @@ def reverse_collection(actor: str, operation: str, company: str, date: str, orig
 	"""Reverse only a matching receipt submitted from this user's local work profile."""
 	from frappe.model.workflow import get_workflow_name
 
+	check_profile()
 	_profile_access()
 	if actor != frappe.session.user:
 		raise frappe.PermissionError

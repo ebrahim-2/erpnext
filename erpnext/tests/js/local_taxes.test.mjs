@@ -198,3 +198,30 @@ describe("Local invoice adjustments", () => {
     assert.throws(() => validate(b, 2), RangeError);
   });
 });
+
+it("reverses included rates before taxing previous totals and previous tax amounts", () => {
+  const b = invoice();
+  b.lines[0].rate = "110";
+  b.adjustment = {
+    ...b.adjustment,
+    subtotal: "220",
+    discount: "0",
+    rows: [
+      { account: "Tax", rate: "10", inclusive: true },
+      { account: "Tax2", rate: "5", base: "total", reference: 1 },
+      { account: "Tax3", rate: "5", base: "amount", reference: 1 },
+    ],
+  };
+  b.total = "232";
+  assert.equal(validate(b, 2), units("232"));
+  assert.equal(validateReturn(partial(b), 2), units("116"));
+  assert.deepEqual(balances(b), [
+    ["Control", units("232")],
+    ["Trading", -units("200")],
+    ["Tax", -units("20")],
+    ["Tax2", -units("11")],
+    ["Tax3", -units("1")],
+  ]);
+  b.adjustment.rows[1].reference = 2;
+  assert.throws(() => validate(b, 2));
+});

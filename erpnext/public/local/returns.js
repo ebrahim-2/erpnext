@@ -1,3 +1,4 @@
+import { cashboxes, cashInputs, verifyCash } from "./pos.js";
 import { ruleFor } from "./approval.js";
 import { estimatedMovement } from "./valuation.js";
 import {
@@ -41,7 +42,7 @@ function exact(row, keys) {
 }
 export function validateReturn(body, precision = 6) {
 	const common = { ...body };
-	for (const key of ["stock", "fx", "quantities", "adjustment", "workflow"]) delete common[key];
+	for (const key of ["cash", "stock", "fx", "quantities", "adjustment", "workflow"]) delete common[key];
 	if (
 		!exact(common, fields) ||
 		body.task !== "return" ||
@@ -85,7 +86,22 @@ function available(q, { data, queue }, date) {
 		return;
 	const sale = b.kind === "sale";
 	let balance = controlAmount(b);
-	if (q.included) {
+	const payments = queue.filter(
+		(r) =>
+			!r.resolved &&
+			!r.hold &&
+			!r.blocked &&
+			!r.review &&
+			r.body.kind === "collection" &&
+			!r.body.original &&
+			(r.body.source === b.operation || (q.invoice && r.body.against === q.invoice)) &&
+			!queue.some((rev) => !rev.resolved && rev.body.original === r.body.operation)
+	);
+	const paid =
+		sale && !b.fx && (b.cash || payments.reduce((n, r) => n + units(r.body.amount), 0n) === balance);
+	if (paid && !cashboxes({ data }).length) return;
+	const refund = paid ? b.cash?.account || books.defaults.cash || cashboxes({ data })[0].name : null;
+	if (q.included && !refund) {
 		if (!q.invoice) return;
 		const due = (data.open_invoices || (sale ? data.collections?.due : data.payables))?.find(
 			(r) =>
@@ -105,7 +121,7 @@ function available(q, { data, queue }, date) {
 	const used = new Set();
 	for (const r of queue) {
 		const note = r.body;
-		if (r.resolved) continue;
+		if (r.resolved || note.task === "schedule") continue;
 		if (note.original === b.operation) return;
 		if (
 			note.source !== b.operation &&
@@ -127,21 +143,22 @@ function available(q, { data, queue }, date) {
 			});
 			for (const pick of Object.values(note.stock?.tracking || {}))
 				for (const s of pick.serials) used.add(s.toLowerCase());
-			if (!r.included) balance -= controlAmount(note);
-		} else if (!r.included) balance -= units(note.amount);
+			if (refund || !r.included) balance -= controlAmount(note);
+		} else if (!refund && !r.included) balance -= units(note.amount);
 	}
 	if (balance <= 0n || !remaining.some((n) => n > 0n)) return;
 	return {
 		balance,
 		remaining,
 		used,
+		refund,
 		full: balance === controlAmount(b) && remaining.every((n, i) => n === units(b.lines[i].qty)),
 	};
 }
 
-function payload(state, q, date, operation, selection) {
+function payload(state, q, date, operation, selection, cash) {
 	const limit = available(q, state, date);
-	if (!limit || (!selection && !limit.full))
+	if (!limit || Boolean(limit.refund) !== Boolean(cash) || (!selection && !limit.full))
 		throw new RangeError("تغيّرت الفاتورة أو رصيدها. راجع السجل وأعد المحاولة.");
 	const b = q.body;
 	const body = {
@@ -158,6 +175,10 @@ function payload(state, q, date, operation, selection) {
 		control: b.control,
 		lines: structuredClone(b.lines),
 	};
+	if (cash) {
+		body.cash = cash;
+		verifyCash(state, body);
+	}
 	if (b.adjustment) body.adjustment = structuredClone(b.adjustment);
 	if (b.fx) body.fx = structuredClone(b.fx);
 	if (selection) body.quantities = selection.map((r) => r.qty);
@@ -225,11 +246,9 @@ export function setupReturns({
 	const details = add(dialog, "div");
 	const total = add(dialog, "strong");
 	total.setAttribute("aria-live", "polite");
-	add(
-		dialog,
-		"p",
-		"تُخصم قيمة المرتجع من رصيد الفاتورة دون دفعة نقدية. يُحفظ المرتجع على الجهاز ويُعتمد بعد التحقّق عند المزامنة."
-	);
+	const explanation = add(dialog, "p");
+	const standard =
+		"تُخصم قيمة المرتجع من رصيد الفاتورة دون دفعة نقدية. يُحفظ المرتجع على الجهاز ويُعتمد بعد التحقّق عند المزامنة.";
 	const error = add(dialog, "p");
 	error.id = "returnError";
 	error.setAttribute("role", "alert");
@@ -303,6 +322,19 @@ export function setupReturns({
 			return { qty, serials };
 		});
 		const operation = crypto.randomUUID();
+		explanation.textContent = limit.refund
+			? "ستُرد قيمة المرتجع نقدًا ويُحفظ سند الصرف مع المرتجع عند المزامنة."
+			: standard;
+		function field(parent, label, name, items, initial) {
+			const el = add(add(parent, "label", label), items ? "select" : "input");
+			el.name = name;
+			if (items) for (const a of items) el.add(new Option(a.name, a.name));
+			el.value = initial || "";
+			return el;
+		}
+		const readRefund = limit.refund
+			? cashInputs(details, vault, field, number, true, limit.refund)
+			: null;
 		function review() {
 			const selection = partial
 				? fields.map((f) => ({
@@ -315,7 +347,7 @@ export function setupReturns({
 			candidate = null;
 			total.textContent = error.textContent = "";
 			try {
-				const body = payload(vault.state, q, today(), operation, selection);
+				const body = payload(vault.state, q, today(), operation, selection, readRefund?.());
 				const amount = tradeAmount(body);
 				total.textContent =
 					"قيمة المرتجع " +
@@ -346,7 +378,7 @@ export function setupReturns({
 		try {
 			await vault.commit((s) => {
 				const q = s.queue.find((r) => r.body.operation === body.source);
-				const fresh = payload(s, q, today(), body.operation, selection);
+				const fresh = payload(s, q, today(), body.operation, selection, body.cash);
 				if (JSON.stringify(fresh) !== JSON.stringify(body))
 					throw new RangeError("تغيّرت بيانات الفاتورة أو المخزون. راجع المرتجع.");
 				enqueue(s, body, null, reviewedRule);
@@ -368,7 +400,17 @@ export function setupReturns({
 		const limit = available(q, vault.state, today());
 		if (!limit) return;
 		for (const partial of limit.full ? [false, true] : [true]) {
-			const button = add(actions, "button", partial ? "إرجاع جزئي" : "إرجاع كامل");
+			const button = add(
+				actions,
+				"button",
+				limit.refund
+					? partial
+						? "رد نقدي جزئي"
+						: "رد نقدي كامل"
+					: partial
+					? "إرجاع جزئي"
+					: "إرجاع كامل"
+			);
 			button.type = "button";
 			button.onclick = () => preview(q, partial);
 		}

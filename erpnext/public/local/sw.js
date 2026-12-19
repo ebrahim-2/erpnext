@@ -1,11 +1,16 @@
 // Only public, versioned application files. Never cache Desk HTML or API responses.
 const prefix = "erpnext-local-sales-";
-const cacheName = prefix + "15";
+const cacheName = prefix + "19";
 const files = [
 	"index.html",
 	"sales.css",
 	"sales.js",
 	"ledger.js",
+	"barcode.js",
+	"operations.js",
+	"pos.js",
+	"orders.js",
+	"printing.js",
 	"valuation.js",
 	"approval.js",
 	"taxes.js",
@@ -62,4 +67,14 @@ self.addEventListener("fetch", (event) => {
 				.then(async (cache) => (await cache.match(event.request)) || fetch(event.request))
 		);
 	}
+});
+
+// Never unlock a profile or replay authenticated requests in the worker.
+self.addEventListener("sync", (event) => {
+	if (event.tag === "erpnext-pending")
+		event.waitUntil(
+			self.clients.matchAll({ type: "window" }).then((clients) => {
+				for (const client of clients) client.postMessage("erpnext-reconnect");
+			})
+		);
 });

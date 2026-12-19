@@ -1,4 +1,5 @@
-import { accountDelta, active, entries, money, units, withCurrency } from "./ledger.js";
+import { denominationTotal, beginCash, cashboxes } from "./pos.js";
+import { controlAmount, accountDelta, active, entries, money, units, withCurrency } from "./ledger.js";
 
 const fields = [
 	"task",
@@ -84,7 +85,8 @@ export function cashProjection({ data, queue }, account, day) {
 	const depends = [];
 	let expected = balance;
 	for (const q of queue) {
-		if (!q.body.kind || q.resolved || q.hold || q.included || q.body.date > day) continue;
+		if ((!q.body.kind && !q.body.cash) || q.resolved || q.hold || q.included || q.body.date > day)
+			continue;
 		const lines = entries(q.body).filter((r) => r.account === account);
 		if (!lines.length) continue;
 		check(
@@ -170,6 +172,37 @@ export function setupCashCount({
 	const day = field("date", "تاريخ الجرد", "date");
 	const shift = field("shift", "اسم الوردية", "text");
 	shift.maxLength = 140;
+	const session = add(form, "p");
+	const open = add(form, "button", "فتح وردية بيع نقدي");
+	open.type = "button";
+	open.onclick = async () => {
+		if (open.disabled || expired()) return;
+		open.disabled = true;
+		try {
+			const cash = { account: account.value, shift: shift.value.trim().replace(/\s+/g, " ") };
+			const date = day.value;
+			check(
+				cash.shift && !/[<>]/.test(cash.shift) && date === today(),
+				"اختر صندوقًا وأدخل اسم الوردية بتاريخ اليوم."
+			);
+			await vault.commit((s) => {
+				check(!s.cashier);
+				const current = cashProjection(s, cash.account, date);
+				beginCash(s, { cash, date, currency: current.currency });
+				s.cashier.opening = money(current.expected, s.data.books.precision);
+			}, true);
+			render();
+			notice("فُتحت الوردية على هذا الجهاز.");
+		} catch (e) {
+			error.textContent = e instanceof RangeError ? e.message : "تعذّر فتح الوردية.";
+		} finally {
+			open.disabled = false;
+		}
+	};
+	const denominations = field("denominations", "فئات النقد وعدد الأوراق (اختياري)", "text");
+	denominations.required = false;
+	denominations.maxLength = 400;
+	denominations.placeholder = "١٠٠ × ٣، ٥٠ × ٢";
 	const counted = field("counted", "المبلغ الفعلي بعملة الصندوق", "text");
 	counted.dir = "ltr";
 	counted.inputMode = "decimal";
@@ -201,6 +234,11 @@ export function setupCashCount({
 			if (expected !== balance)
 				row(details, "التغيّر المحلي", "حركات بعد آخر تحديث", fmt(expected - balance));
 			row(details, "الرصيد المتوقّع", "حتى تاريخ الجرد", fmt(expected));
+			counted.readOnly = Boolean(denominations.value.trim());
+			if (counted.readOnly) {
+				counted.value = "";
+				counted.value = denominationTotal(denominations.value, precision, number);
+			}
 			const value = number(counted.value);
 			if (!count.test(value)) return;
 			const difference = units(value) - expected;
@@ -218,7 +256,8 @@ export function setupCashCount({
 	}
 	form.oninput = form.onchange = preview;
 	function clear() {
-		account.value = counted.value = notes.value = "";
+		account.value = counted.value = notes.value = denominations.value = "";
+		counted.readOnly = false;
 		day.value = today();
 		shift.value = "نهاية اليوم";
 		preview();
@@ -244,6 +283,41 @@ export function setupCashCount({
 					r.name === previous
 				)
 			);
+		const cashier = vault.state.cashier;
+		open.hidden = Boolean(cashier) || !cashboxes(vault.state).length;
+		session.textContent = "";
+		if (cashier) {
+			if (!account.value || (!counted.value && !notes.value && !denominations.value)) {
+				account.value = cashier.account;
+				day.value = cashier.date < snapshot.as_of ? snapshot.as_of : cashier.date;
+				shift.value = cashier.shift;
+			}
+			let net = 0n;
+			for (const q of vault.state.queue) {
+				const b = q.body;
+				if (
+					!q.hold &&
+					!q.review &&
+					!q.blocked &&
+					!q.resolved &&
+					b.cash?.account === cashier.account &&
+					b.cash.shift === cashier.shift &&
+					b.date === cashier.date
+				)
+					net += controlAmount(b) * (b.task === "return" ? -1n : 1n);
+			}
+			const label = currency[vault.state.data.books.currency] || vault.state.data.books.currency;
+			session.textContent = [
+				"وردية مفتوحة",
+				cashier.shift,
+				cashier.account,
+				cashier.date,
+				cashier.opening && "رصيد الافتتاح " + withCurrency(cashier.opening, label),
+				"صافي البيع النقدي على هذا الجهاز " + withCurrency(money(net, snapshot.precision), label),
+			]
+				.filter(Boolean)
+				.join(" · ");
+		}
 		day.min = snapshot.as_of;
 		day.max = today();
 		preview();
@@ -254,6 +328,16 @@ export function setupCashCount({
 		try {
 			const { data } = vault.state;
 			const current = cashProjection(vault.state, account.value, day.value);
+			if (denominations.value.trim()) {
+				check(
+					number(counted.value) ===
+						denominationTotal(denominations.value, data.cash_count.precision, number)
+				);
+				check(
+					units(counted.value) === current.expected || notes.value.trim(),
+					"وضّح سبب الفرق قبل إرسال الجرد للمراجعة."
+				);
+			}
 			const body = {
 				task: "cash_count",
 				operation: crypto.randomUUID(),
@@ -265,7 +349,7 @@ export function setupCashCount({
 				shift: shift.value.trim().replace(/\s+/g, " "),
 				counted: number(counted.value),
 				expected: money(current.expected, data.cash_count.precision),
-				notes: notes.value.trim(),
+				notes: [notes.value.trim(), denominations.value.trim()].filter(Boolean).join(" · "),
 				depends: current.depends,
 			};
 			verify(vault.state, body, today());
@@ -278,6 +362,12 @@ export function setupCashCount({
 			await vault.commit((s) => {
 				verify(s, body, today());
 				s.queue.push({ body, created: Date.now() });
+				if (
+					s.cashier?.account === body.account &&
+					s.cashier.shift === body.shift &&
+					s.cashier.date <= body.date
+				)
+					delete s.cashier;
 				delete s.forms?.cashCount;
 			}, true);
 		} catch (err) {

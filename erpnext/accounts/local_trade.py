@@ -276,8 +276,11 @@ def post(
 	stock: dict | None = None,
 	fx: dict | None = None,
 	adjustment: dict | None = None,
+	cash: dict | None = None,
 ):
 	"""Submit and acknowledge atomically. A failed comparison aborts the entire request."""
+	from erpnext.accounts import local_pos
+
 	org = _authorize(actor, company, kind, date)
 	doctype = INVOICES[kind]
 	payload = ["trade.post", company, date, currency, kind, party, lines, control, total]
@@ -287,9 +290,15 @@ def post(
 		payload.extend(["fx", fx])
 	if adjustment is not None:
 		payload.extend(["adjustment", adjustment])
+	if cash is not None:
+		payload.extend(["cash", cash])
 	key, digest, previous = local_sales._check_receipt(actor, operation, doctype, payload)
 	if previous:
-		return previous
+		return local_pos.replay(previous, cash)
+	if cash is not None:
+		if kind != "sale" or fx:
+			local_pos.invalid()
+		local_pos.validate(cash, org, currency, date, _positive(total))
 
 	frappe.has_permission(doctype, "create", throw=True)
 	if not get_workflow_name(doctype):
@@ -377,7 +386,10 @@ def post(
 		doc, company, sale, party, control, lines, value, currency, date, inventory, fx, adjustment
 	)
 	_verify_ledger(doc, sale, control, party, lines, value, inventory, fx, adjustment=adjustment)
-	return local_sales.finish_posting(key, doctype, doc.name, operation, company)
+	ack = local_sales.finish_posting(key, doctype, doc.name, operation, company)
+	if cash is not None:
+		ack["payment"] = local_pos.settle(doc, cash, operation)
+	return ack
 
 
 @frappe.whitelist(methods=["POST"])

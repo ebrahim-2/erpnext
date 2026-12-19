@@ -1,3 +1,6 @@
+import { validateOrder } from "./orders.js";
+import { validateSchedule } from "./debts.js";
+import { validateOperation } from "./operations.js";
 import { validateDecision } from "./approval.js";
 import { validateBatch, resolveBatchRefs } from "./tracking.js";
 import { validateReturn } from "./returns.js";
@@ -27,7 +30,10 @@ function valid(body) {
 		if (body.kind || !uuid.test(body.operation) || ![body.actor, body.company, body.currency].every(text))
 			return false;
 		try {
-			if (body.task === "return") validateReturn(body);
+			if (body.task === "order") validateOrder(body);
+			else if (body.task === "schedule") validateSchedule(body);
+			else if (body.task === "operation") validateOperation(body);
+			else if (body.task === "return") validateReturn(body);
 			else if (body.task === "cash_count") validateCashCount(body);
 			else if (body.task === "master") validateMaster(body);
 			else if (body.task === "batch") validateBatch(body);
@@ -124,7 +130,7 @@ function describe(error) {
 	if (error.name === "OperationError")
 		return "تعذّر فتح النسخة. تحقّق من عبارة المرور والموقع وسلامة الملف.";
 	if (error.name === "QuotaExceededError") return "المساحة غير كافية. حرّر مساحة دون مسح بيانات المتصفح.";
-	if (error instanceof RangeError) return "اختر نسخة صالحة لا يتجاوز حجمها ٨ ميغابايت.";
+	if (error instanceof RangeError) return "اختر نسخة صالحة لا يتجاوز حجمها ٦٤ ميغابايت.";
 	if (error.message === "schema") return "صيغة النسخة غير مدعومة. لم تتغير العمليات.";
 	return "تعذّرت العملية. احتفظ بالنسخة الأصلية وأعد المحاولة.";
 }

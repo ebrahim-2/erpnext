@@ -8,7 +8,7 @@ const types = {
 	"Stock Reconciliation": "count",
 };
 export function ruleFor(body, data) {
-	if (body.original) return;
+	if (body.original || body.task === "order") return;
 	const kind = body.settlement
 		? "journal"
 		: body.kind === "collection"

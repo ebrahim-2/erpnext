@@ -40,6 +40,56 @@ function round(n, d, { precision, rounding }) {
 	return (n < 0n ? -unit : unit) * (up ? q + 1n : q);
 }
 
+// All previous-row references are one-based, as in the native template.
+function basis(row, net, amounts, totals) {
+	return !row.base ? net : (row.base === "amount" ? amounts : totals)[row.reference - 1];
+}
+
+function exclusiveAmounts(gross, settings) {
+	const rows = settings.rows;
+	check(rows.length <= 50);
+	// Each compound percentage adds at most one denominator of 100 million.
+	const scale = percentage ** BigInt(rows.length);
+	const slopes = [],
+		factors = [];
+	let factor = scale;
+	for (const row of rows) {
+		check(
+			row &&
+				typeof row.account === "string" &&
+				row.account &&
+				typeof row.rate === "string" &&
+				decimal.test(row.rate) &&
+				units(row.rate) > 0n &&
+				(row.inclusive === undefined || row.inclusive === true) &&
+				(row.base === undefined
+					? row.reference === undefined
+					: ["amount", "total"].includes(row.base) &&
+					  Number.isInteger(row.reference) &&
+					  row.reference > 0 &&
+					  row.reference <= slopes.length)
+		);
+		const slope = row.inclusive
+			? (basis(row, scale, slopes, factors) * units(row.rate)) / percentage
+			: 0n;
+		slopes.push(slope);
+		factor += slope;
+		factors.push(factor);
+	}
+	let cumulative = 0n,
+		carry = 0n;
+	const exclusive = gross.map((value) => {
+		check(round(value, 1n, settings) === value);
+		cumulative += value * scale;
+		const line = settings.row_wise
+			? round(value * scale, factor, settings)
+			: round(cumulative, factor, settings) - carry;
+		carry += line;
+		return line;
+	});
+	return { exclusive, carry, scale, factor };
+}
+
 export function taxAmounts(lines, adjustment, precision = 6, full = false) {
 	const gross = lines.map((line) => product(line.qty, line.rate, precision));
 	const subtotal = gross.reduce((n, value) => n + value, 0n);
@@ -74,37 +124,53 @@ export function taxAmounts(lines, adjustment, precision = 6, full = false) {
 		"لا يمكن تقسيم خصم الفاتورة على هذه الكمية بدقة. راجع الكمية المرتجعة."
 	);
 
+	const { exclusive, carry, scale, factor } = exclusiveAmounts(gross, adjustment);
+	check(discount < carry);
 	// Mirror ERPNext's accumulated discount allocation, including residual cents.
-	let allocated = 0n;
-	let accumulated = 0n;
-	const net = gross.map((value) => {
-		const target = value * (subtotal - discount);
+	let allocated = 0n,
+		accumulated = 0n;
+	const net = exclusive.map((value) => {
+		const target = value * (carry - discount);
 		accumulated += target;
-		let line = round(target, subtotal, adjustment);
-		line += round(accumulated - (allocated + line) * subtotal, subtotal, adjustment);
-		check(line > 0n && round(value, 1n, adjustment) === value);
+		let line = round(target, carry, adjustment);
+		line += round(accumulated - (allocated + line) * carry, carry, adjustment);
+		check(line > 0n);
 		allocated += line;
 		return line;
 	});
-	check(allocated === subtotal - discount);
+	check(allocated === carry - discount);
+	// Carry unrounded per-item tax into dependent rows. Round at the same
+	// boundary (per item or at invoice level) selected in Accounts Settings.
+	const { rows } = adjustment;
+	const denominator = factor * scale;
+	const sums = rows.map(() => 0n);
+	net.forEach((line, i) => {
+		const amounts = [],
+			totals = [];
+		let running = line * denominator;
+		rows.forEach((row, j) => {
+			const base = row.inclusive && !discount ? gross[i] * scale * scale : line * denominator;
+			let tax = (basis(row, base, amounts, totals) * units(row.rate)) / percentage;
+			if (adjustment.row_wise) tax = round(tax, denominator, adjustment) * denominator;
+			amounts.push(tax);
+			running += tax;
+			totals.push(running);
+			sums[j] += tax;
+		});
+	});
 	const taxes = [];
-	let total = allocated;
-	for (const row of adjustment.rows) {
-		check(
-			row &&
-				typeof row.account === "string" &&
-				row.account &&
-				typeof row.rate === "string" &&
-				decimal.test(row.rate) &&
-				units(row.rate) > 0n
-		);
-		const rate = units(row.rate);
-		const tax = adjustment.row_wise
-			? net.reduce((n, value) => n + round(value * rate, percentage, adjustment), 0n)
-			: round(allocated * rate, percentage, adjustment);
+	let total = allocated,
+		included = 0n;
+	rows.forEach((row, j) => {
+		const tax = round(sums[j], denominator, adjustment);
 		if (tax) taxes.push({ account: row.account, amount: tax });
 		total += tax;
-	}
+		if (row.inclusive) included += tax;
+	});
+	check(
+		discount || allocated + included === subtotal,
+		"يتطلّب فرق تقريب الضريبة الشاملة مراجعة الفاتورة في النظام."
+	);
 	return { net, discount, taxes, total };
 }
 
@@ -118,7 +184,20 @@ export function taxFields(panel, vault, sale, field, number) {
 	const templates = data[sale ? "sale" : "purchase"];
 	const choices = templates.map((t) => ({
 		name: t.name,
-		label: t.title + " · " + t.rows.map((r) => r.rate + "٪").join(" + "),
+		label:
+			t.title +
+			" · " +
+			t.rows
+				.map(
+					(r) =>
+						r.rate +
+						"٪" +
+						(r.inclusive ? " شاملة" : "") +
+						(r.base
+							? " على " + (r.base === "amount" ? "ضريبة" : "إجمالي") + " السطر " + r.reference
+							: "")
+				)
+				.join(" + "),
 	}));
 	const template = field(
 		panel,
@@ -142,9 +221,15 @@ export function taxFields(panel, vault, sale, field, number) {
 		check(template.selectedIndex >= 0 && (!template.value || selected), "راجع قالب الضريبة.");
 		if (!selected && !units(raw)) return;
 		const subtotal = taxTotal(lines, undefined, data.precision);
-		const amount = percent ? round(units(raw) * subtotal, percentage, data) : units(raw);
+		const beforeTax = selected?.rows.some((r) => r.inclusive)
+			? exclusiveAmounts(
+					lines.map((l) => product(l.qty, l.rate, data.precision)),
+					{ ...data, rows: selected.rows }
+			  ).carry
+			: subtotal;
+		const amount = percent ? round(units(raw) * beforeTax, percentage, data) : units(raw);
 		check(
-			amount < subtotal && (amount || !units(raw)) && round(amount, 1n, data) === amount,
+			amount < beforeTax && (amount || !units(raw)) && round(amount, 1n, data) === amount,
 			"أدخل خصمًا أقل من المجموع وبما يتوافق مع دقة العملة."
 		);
 		return {

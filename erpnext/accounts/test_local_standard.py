@@ -118,6 +118,9 @@ class TestLocalStandard(ERPNextTestSuite):
 	def test_negative_purchase_variance_item_override(self):
 		self._variance(80, True)
 
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+	)
 	def test_foreign_purchase_variance(self):
 		account = ensure_ppv_account(PI_COMPANY)
 		item = create_standard_cost_item()

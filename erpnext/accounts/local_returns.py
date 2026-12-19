@@ -9,7 +9,7 @@ from frappe import _
 from frappe.model.workflow import get_workflow_name
 from frappe.utils import getdate, nowtime
 
-from erpnext.accounts import local_fx, local_taxes, local_trade
+from erpnext.accounts import local_fx, local_pos, local_taxes, local_trade
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 from erpnext.accounts.local_trade_stock import InvoiceStock, _stock_value, variance_accounts
 from erpnext.accounts.utils import get_currency_precision
@@ -35,10 +35,12 @@ def _original(data, company, doctype):
 		or doc.get("paid_amount")
 		or company.is_group
 		or getdate(doc.posting_date) > getdate(data.date)
-		or doc.outstanding_amount <= 0
+		or (doc.outstanding_amount != 0 if data.cash else doc.outstanding_amount <= 0)
 		or len(doc.items) != len(data.lines)
 	):
 		frappe.throw(_("راجع الفاتورة ورصيدها وحركة المخزون قبل الإرجاع."))
+	if data.cash:
+		local_pos.verify_paid(doc, data.date)
 	frappe.get_doc("Customer" if sale else "Supplier", data.party).check_permission("read")
 	account = frappe.get_doc("Account", data.control)
 	account.check_permission("read")
@@ -110,7 +112,7 @@ def _selection(source, data):
 	total = projection.total
 	base_total = total * rate
 	credit = total if source.party_account_currency == source.currency else base_total
-	if not total or credit > Decimal(str(source.outstanding_amount)):
+	if not total or (not data.cash and credit > Decimal(str(source.outstanding_amount))):
 		frappe.throw(_("أدخل كمية للمرتجع دون تجاوز الرصيد المتبقي على الفاتورة."))
 	return selected, total, base_total, credit, projection
 
@@ -197,7 +199,7 @@ def _make_note(source, selected, data, inventory, projection):
 			"posting_time": inventory.time if inventory else nowtime(),
 			"set_posting_time": 1,
 			"update_stock": source.update_stock,
-			"update_outstanding_for_self": 0,
+			"update_outstanding_for_self": int(bool(data.cash)),
 			"payment_schedule": [],
 			"payment_terms_template": None,
 		}
@@ -233,7 +235,7 @@ def _validate_note(note, source, data, selected, total, base_total, projection):
 	if (
 		not note.is_return
 		or note.return_against != source.name
-		or note.update_outstanding_for_self
+		or bool(note.update_outstanding_for_self) != bool(data.cash)
 		or note.update_stock != source.update_stock
 		or note.company != source.company
 		or note.get("customer" if sale else "supplier") != data.party
@@ -327,7 +329,11 @@ def record(payload: dict):
 	doctype = local_trade.INVOICES[data.trade]
 	key, digest, previous = local_sales._check_receipt(data.actor, data.operation, doctype, payload)
 	if previous:
-		return previous
+		return local_pos.replay(previous, data.cash)
+	if "cash" in data:
+		if data.trade != "sale" or data.fx:
+			local_pos.invalid()
+		local_pos.validate(data.cash, company, data.currency, data.date, None, refund=True)
 	frappe.has_permission(doctype, "create", throw=True)
 	if not get_workflow_name(doctype):
 		frappe.has_permission(doctype, "submit", throw=True)
@@ -396,8 +402,14 @@ def record(payload: dict):
 		total,
 		inventory,
 		fx,
-		expected_outstanding=Decimal(0),
+		expected_outstanding=-credit if data.cash else Decimal(0),
 		adjustment=data.adjustment,
 	)
-	_verify_allocation(source, note, data, credit, outstanding - credit)
-	return local_sales.finish_posting(key, doctype, note.name, data.operation, company.name, action="reverse")
+	ack = local_sales.finish_posting(key, doctype, note.name, data.operation, company.name, action="reverse")
+	if data.cash:
+		if source.outstanding_amount:
+			local_pos.invalid()
+		ack["payment"] = local_pos.settle(note, data.cash, data.operation)
+	else:
+		_verify_allocation(source, note, data, credit, outstanding - credit)
+	return ack

@@ -1,5 +1,15 @@
 import { masterName } from "./masters.js";
-import { active, controlAmount, money, units, withCurrency } from "./ledger.js";
+import { outputActions } from "./printing.js";
+import {
+	accountDelta,
+	entries,
+	enqueue,
+	active,
+	controlAmount,
+	money,
+	units,
+	withCurrency,
+} from "./ledger.js";
 
 // The snapshot already includes acknowledged payments. Only apply movements
 // outside that snapshot, using the local operation ID until ERPNext assigns a name.
@@ -15,6 +25,7 @@ export function invoices({ data, queue }, payable) {
 	const changes = queue.filter(
 		(q) =>
 			active(q) &&
+			!q.body.cash &&
 			(q.body.fx?.base_currency || q.body.currency) === data.currency &&
 			[kind, settlement].includes(q.body.kind || q.body.trade)
 	);
@@ -158,7 +169,7 @@ export function invoices({ data, queue }, payable) {
 	return { rows: [...balances.values()].filter((r) => r.remaining > 0n), warnings: [...warnings] };
 }
 
-export function setupDebts({ vault, el, row, currency, today }) {
+export function setupDebts({ vault, el, row, currency, today, notice, render, sync, number, expired }) {
 	const root = el("debts");
 	root.replaceChildren();
 	function add(parent, tag, text = "") {
@@ -246,6 +257,69 @@ export function setupDebts({ vault, el, row, currency, today }) {
 				.filter(Boolean)
 				.join(" ")
 		);
+		if (data.books?.can_read_ledger) {
+			const type = payable ? "Supplier" : "Customer";
+			const balances = statements(vault.state, type);
+			const print = add(output, "details");
+			add(print, "summary", payable ? "كشف حساب مورّد" : "كشف حساب عميل");
+			const picker = add(add(print, "label", "اختر الطرف"), "select");
+			picker.add(new Option("اختر", ""));
+			const names = new Map(
+				(payable ? data.books.suppliers || [] : data.customers || []).map((a) => [
+					a.name,
+					a.supplier_name || a.customer_name,
+				])
+			);
+			for (const party of balances.keys()) {
+				const label = names.get(party) || masterName(vault.state, party);
+				if (!query || [label, party].join(" ").toLowerCase().includes(query))
+					picker.add(new Option(label === party ? label : label + " · " + party, party));
+			}
+			const body = add(print, "div");
+			picker.onchange = () => {
+				body.replaceChildren();
+				const party = picker.value;
+				if (!party) return;
+				const rows = [];
+				for (const [code, statement] of balances.get(party)) {
+					let sum = statement.total - statement.rows.reduce((t, r) => t + r.delta, 0n);
+					const display = (n) =>
+						fmt(n < 0n ? -n : n, code) + (n < 0n ? " دائن" : n > 0n ? " مدين" : "");
+					rows.push(["الرصيد السابق للحركات المعروضة", display(sum)]);
+					for (const item of statement.rows) {
+						sum += item.delta;
+						rows.push([item.date + " · " + item.label, display(item.delta), display(sum)]);
+					}
+					rows.push(["رصيد الحساب", display(sum)]);
+				}
+				const label = picker.selectedOptions[0].text;
+				const info =
+					"يشمل الحركات المتاحة فقط حتى آخر مزامنة " +
+					data.books.as_of +
+					" والتغييرات المحلية. راجع الرصيد قبل الإرسال.";
+				add(body, "small", info);
+				const limit = data.books.credit_limits;
+				if (!payable && limit && Object.hasOwn(limit, party)) {
+					add(
+						body,
+						"p",
+						"حد الائتمان " +
+							fmt(units(limit[party]), data.currency) +
+							" · الرصيد المستخدم حسب الدفتر " +
+							fmt(exposure(vault.state, party), data.currency)
+					);
+				}
+				rows.forEach(([a, b, c]) => row(body, a, b, c));
+				outputActions(body, () => ({
+					title: "كشف حساب",
+					company: data.company,
+					reference: label,
+					date,
+					status: info,
+					rows,
+				}));
+			};
+		}
 		if (!groups.size) {
 			add(output, "p", "لا توجد فواتير مطابقة في البيانات المتاحة.");
 			return;
@@ -281,6 +355,18 @@ export function setupDebts({ vault, el, row, currency, today }) {
 					.filter(Boolean)
 					.join(" · ");
 				row(details, r.name, caption, fmt(r.remaining, r.currency), late ? "review" : "");
+				if (!payable)
+					scheduleForm(details, r, {
+						vault,
+						render,
+						notice,
+						sync,
+						today,
+						expired,
+						number,
+						add,
+						fmt,
+					});
 				if (payable || r.local || warnings.length) continue;
 				const copy = add(details, "button", "نسخ تذكير بالسداد");
 				copy.type = "button";
@@ -306,4 +392,241 @@ export function setupDebts({ vault, el, row, currency, today }) {
 		}
 	}
 	return draw;
+}
+
+function exposure(state, party) {
+	const confirmed = (state.data.books.party_balances || [])
+		.filter((r) => r.party_type === "Customer" && r.party === party)
+		.reduce((sum, r) => sum + units(r.base), 0n);
+	let local = 0n;
+	for (const q of state.queue.filter(active)) {
+		for (const r of entries(q.body)) {
+			if (r.party_type === "Customer" && r.party === party) local += units(r.debit) - units(r.credit);
+		}
+	}
+	return confirmed + local;
+}
+
+export function checkCredit(state, b) {
+	if (b.kind !== "sale" || b.cash || b.original) return;
+	const limits = state.data.books?.credit_limits;
+	if (!limits || !Object.hasOwn(limits, b.party)) return;
+	const limit = units(limits[b.party]);
+	const credit = units(b.fx?.base_total || b.total);
+	if (limit > 0n && exposure(state, b.party) + credit > limit)
+		throw new RangeError("تتجاوز الفاتورة حد ائتمان العميل. راجع الرصيد أو سجّل بيعًا نقديًا.");
+}
+
+const iso = (s) =>
+	typeof s === "string" &&
+	/^\d{4}-\d\d-\d\d$/.test(s) &&
+	Number.isFinite(Date.parse(s)) &&
+	new Date(s).toISOString().slice(0, 10) === s;
+export function validateSchedule(b) {
+	if (
+		!iso(b.date) ||
+		!Array.isArray(b.rows) ||
+		!b.rows.length ||
+		b.rows.length > 60 ||
+		typeof b.source !== "string" ||
+		typeof b.against !== "string" ||
+		!!b.against === !!b.source ||
+		!/^[A-Z]{3}$/.test(b.code) ||
+		b.rows.some(
+			(r, i) =>
+				!iso(r.date) ||
+				r.date < b.date ||
+				(i && r.date <= b.rows[i - 1].date) ||
+				typeof r.amount !== "string" ||
+				units(r.amount) <= 0n
+		)
+	)
+		throw new RangeError("راجع الأقساط وتواريخها.");
+	return true;
+}
+export function scheduleLabel(b) {
+	return (
+		"خطة تحصيل · " +
+		(b.against || b.source.slice(0, 8)) +
+		" · عدد الأقساط " +
+		b.rows.length +
+		" · أول استحقاق " +
+		b.rows[0].date
+	);
+}
+export function installments(value, count, date, precision) {
+	const step = 10n ** BigInt(6 - precision);
+	if (
+		!iso(date) ||
+		!Number.isInteger(count) ||
+		count < 1 ||
+		count > 60 ||
+		value % step ||
+		value / step < BigInt(count)
+	)
+		throw new RangeError("اختر تاريخًا وعدد أقساط من ١ إلى ٦٠ بما يناسب الرصيد.");
+	const start = new Date(date),
+		share = (value / step / BigInt(count)) * step;
+	return Array.from({ length: count }, (_, i) => {
+		const year = start.getUTCFullYear(),
+			month = start.getUTCMonth() + i;
+		const day = Math.min(start.getUTCDate(), new Date(Date.UTC(year, month + 1, 0)).getUTCDate());
+		return {
+			date: new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10),
+			amount: money(i === count - 1 ? value - share * BigInt(i) : share, precision),
+		};
+	});
+}
+function plans(state, r) {
+	const { data, queue } = state;
+	const known = (data.schedule?.items || []).filter((p) => p.invoice === r.against);
+	const pending = queue.filter(
+		(q) =>
+			q.body.task === "schedule" &&
+			!q.resolved &&
+			!q.included &&
+			((q.body.against && q.body.against === r.against) ||
+				(q.body.source && q.body.source === r.source) ||
+				(q.body.source &&
+					r.against &&
+					queue.some((p) => p.body.operation === q.body.source && p.invoice === r.against)))
+	);
+	return [
+		...known,
+		...pending.flatMap((q) =>
+			q.body.rows.map((s) => ({
+				date: s.date,
+				description: (q.review ? "للمراجعة · " : "محلي · ") + s.amount,
+			}))
+		),
+	];
+}
+function scheduleForm(parent, r, { vault, render, notice, sync, today, expired, number, add, fmt }) {
+	if (!vault.state.data.schedule?.enabled || !vault.state.data.books?.can_read_ledger) return;
+	const existing = plans(vault.state, r);
+	const details = add(parent, "details");
+	add(details, "summary", "أقساط التحصيل · " + r.name);
+	if (existing.length) {
+		for (const p of existing)
+			add(
+				add(details, "div"),
+				"small",
+				(p.date <= today() ? "حان الموعد · " : "") + p.date + " · " + p.description
+			);
+		add(details, "small", "تذكيرات شخصية. راجع الرصيد قبل التحصيل وأغلق المهمة بعد السداد.");
+		return;
+	}
+	const count = add(add(details, "label", "عدد الأقساط الشهرية"), "input");
+	count.inputMode = "numeric";
+	count.value = "1";
+	const start = add(add(details, "label", "تاريخ أول قسط"), "input");
+	start.type = "date";
+	start.min = today();
+	start.value = r.due > today() ? r.due : today();
+	const preview = add(details, "div");
+	const save = add(details, "button", "حفظ تذكيرات التحصيل");
+	save.type = "button";
+	add(details, "small", "تنشئ الخطة مهام شخصية ولا تغيّر موعد استحقاق الفاتورة أو رصيدها.");
+	let selected;
+	function update() {
+		preview.replaceChildren();
+		selected = null;
+		try {
+			if (start.value < today()) throw new RangeError("اختر تاريخًا من اليوم فصاعدًا.");
+			selected = installments(
+				r.remaining,
+				Number(number(count.value)),
+				start.value,
+				vault.state.data.books.precision
+			);
+			for (const item of selected)
+				add(add(preview, "div"), "small", item.date + " · " + fmt(units(item.amount), r.currency));
+		} catch (error) {
+			preview.textContent = error.message;
+		}
+		save.disabled = !selected;
+	}
+	count.oninput = start.onchange = update;
+	update();
+	save.onclick = async () => {
+		if (!selected || expired()) return;
+		save.disabled = true;
+		try {
+			const rows = selected;
+			await vault.commit((s) => {
+				if (
+					plans(s, r).length ||
+					!invoices(s, false).rows.some(
+						(a) =>
+							a.source === r.source &&
+							a.against === r.against &&
+							a.remaining === r.remaining &&
+							a.currency === r.currency
+					)
+				)
+					throw new RangeError("تغيّر الرصيد. راجع الخطة.");
+				const b = {
+					task: "schedule",
+					actor: s.data.user,
+					company: s.data.company,
+					currency: s.data.currency,
+					operation: crypto.randomUUID(),
+					date: today(),
+					code: r.currency,
+					against: r.against,
+					source: r.source,
+					rows,
+				};
+				validateSchedule(b);
+				enqueue(s, b);
+			}, true);
+			render();
+			notice("حُفظت التذكيرات على الجهاز.");
+			sync();
+		} catch (error) {
+			notice(error instanceof RangeError ? error.message : "تعذّر حفظ خطة التحصيل.");
+			save.disabled = false;
+		}
+	};
+}
+
+export function statements(state, type) {
+	const { books, fx, settlement } = state.data;
+	const accounts = new Map(
+		[...books.accounts, ...(fx?.accounts || []), ...(settlement?.accounts || [])].map((a) => [
+			a.name,
+			a.account_currency,
+		])
+	);
+	const parties = new Map();
+	function get(party, code) {
+		if (!parties.has(party)) parties.set(party, new Map());
+		const currencies = parties.get(party);
+		if (!currencies.has(code)) currencies.set(code, { total: 0n, rows: [] });
+		return currencies.get(code);
+	}
+	for (const r of books.party_balances || [])
+		if (r.party_type === type && r.party) get(r.party, r.currency).total += units(r.balance);
+	for (const r of [...books.recent, ...(fx?.recent || []), ...(settlement?.recent || [])].reverse()) {
+		if (r.party_type !== type || !r.party || !accounts.has(r.account) || !books.party_balances) continue;
+		const statement = get(r.party, accounts.get(r.account));
+		statement.rows.push({ date: r.date, label: r.voucher_no, delta: units(r.debit) - units(r.credit) });
+	}
+	for (const q of state.queue.filter(active)) {
+		for (const r of entries(q.body)) {
+			if (r.party_type !== type || !r.party || !accounts.has(r.account)) continue;
+			const statement = get(r.party, accounts.get(r.account));
+			const delta = accountDelta(q.body, r);
+			statement.total += delta;
+			statement.rows.push({
+				date: q.body.date,
+				label: q.invoice || "محلي " + q.body.operation.slice(0, 8),
+				delta,
+			});
+		}
+	}
+	for (const currencies of parties.values())
+		for (const statement of currencies.values())
+			statement.rows.sort((a, b) => a.date.localeCompare(b.date));
+	return parties;
 }

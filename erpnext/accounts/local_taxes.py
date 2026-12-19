@@ -24,11 +24,29 @@ def _settings():
 	}
 
 
+CHARGES = {"On Net Total": "net", "On Previous Row Amount": "amount", "On Previous Row Total": "total"}
+
+
+def _tax_row(row):
+	result = {"account": row.account_head, "rate": format(Decimal(str(row.rate)).normalize(), "f")}
+	if row.included_in_print_rate:
+		result["inclusive"] = True
+	if row.charge_type != "On Net Total":
+		result.update(base=CHARGES[row.charge_type], reference=int(row.row_id))
+	return result
+
+
+def _base(row, net, amounts, totals):
+	if "base" not in row:
+		return net
+	return (amounts if row["base"] == "amount" else totals)[row["reference"] - 1]
+
+
 def _templates(company, kind, name=None):
-	"""Only additive, exclusive taxes on the discounted net amount can be predicted here."""
+	"""Only percentage rows with backward references and additive accounting can be projected."""
 	parent = TEMPLATES[kind]
 	child = parent.removesuffix(" Template")
-	fields = ["charge_type", "account_head", "included_in_print_rate", "rate"]
+	fields = ["row_id", "charge_type", "account_head", "included_in_print_rate", "rate"]
 	if kind == "purchase":
 		fields.extend(["category", "add_deduct_tax"])
 	meta = frappe.get_meta(parent)
@@ -85,15 +103,23 @@ def _templates(company, kind, name=None):
 	result = []
 	for master in masters:
 		taxes = grouped[master.name]
-		if not taxes or any(
-			r.charge_type != "On Net Total"
-			or r.included_in_print_rate
-			or r.account_head not in accounts
-			or not r.rate
-			or r.rate < 0
-			or (kind == "purchase" and (r.category != "Total" or r.add_deduct_tax != "Add"))
-			or Decimal(str(r.rate)).normalize().as_tuple().exponent < -6
-			for r in taxes
+		# ERPNext resolves item tax rates by account. Reusing an account at
+		# different rates makes the effective rate depend on row order.
+		if len({(r.account_head, r.rate) for r in taxes}) != len({r.account_head for r in taxes}):
+			continue
+		if (
+			not taxes
+			or len(taxes) > 50
+			or any(
+				r.charge_type not in CHARGES
+				or (r.charge_type != "On Net Total" and not 0 < int(r.row_id or 0) <= idx)
+				or r.account_head not in accounts
+				or not r.rate
+				or r.rate < 0
+				or (kind == "purchase" and (r.category != "Total" or r.add_deduct_tax != "Add"))
+				or Decimal(str(r.rate)).normalize().as_tuple().exponent < -6
+				for idx, r in enumerate(taxes)
+			)
 		):
 			continue
 		result.append(
@@ -101,10 +127,7 @@ def _templates(company, kind, name=None):
 				"name": master.name,
 				"title": master.title,
 				"default": bool(master.is_default),
-				"rows": [
-					{"account": r.account_head, "rate": format(Decimal(str(r.rate)).normalize(), "f")}
-					for r in taxes
-				],
+				"rows": [_tax_row(r) for r in taxes],
 			}
 		)
 	return result
@@ -174,7 +197,7 @@ def amounts(lines, adjustment, rate=Decimal(1)):
 		return value.quantize(quantum, rounding=method)
 
 	with localcontext() as context:
-		context.prec = 64
+		context.prec = 128
 		original = Decimal(adjustment["subtotal"])
 		discount = Decimal(adjustment["discount"])
 		if not 0 < subtotal <= original or discount >= original or rounded(discount) != discount:
@@ -186,29 +209,63 @@ def amounts(lines, adjustment, rate=Decimal(1)):
 			if rounded(discount) != discount:
 				frappe.throw(_("لا يمكن تقسيم خصم الفاتورة على هذه الكمية بدقة. راجع الكمية المرتجعة."))
 
+		# Reverse included percentages before distributing the Net Total discount.
+		rows = adjustment["rows"]
+		slopes, factors = [], []
+		factor = Decimal(1)
+		for row in rows:
+			slope = (
+				_base(row, Decimal(1), slopes, factors) * Decimal(row["rate"]) / 100
+				if row.get("inclusive")
+				else Decimal(0)
+			)
+			slopes.append(slope)
+			factor += slope
+			factors.append(factor)
+		raw_net = [v / factor for v in gross]
+		exclusive = []
+		cumulative = carry = Decimal(0)
+		for value in raw_net:
+			cumulative += value
+			line = rounded(value) if adjustment["row_wise"] else rounded(cumulative) - carry
+			exclusive.append(line)
+			carry += line
+		if discount >= carry:
+			_invalid()
 		net = []
 		allocated = Decimal(0)
-		gross_so_far = Decimal(0)
-		for value in gross:
-			gross_so_far += value
-			target = gross_so_far * (subtotal - discount) / subtotal
-			line = rounded(value * (subtotal - discount) / subtotal)
+		net_so_far = Decimal(0)
+		for value in exclusive:
+			net_so_far += value
+			target = net_so_far * (carry - discount) / carry
+			line = rounded(value * (carry - discount) / carry)
 			line += rounded(target - allocated - line)
 			if line <= 0 or rounded(value) != value or rounded(line * rate) != line * rate:
 				_invalid()
 			net.append(line)
 			allocated += line
-		taxes = []
-		for row in adjustment["rows"]:
-			factor = Decimal(row["rate"]) / 100
-			tax = (
-				sum(rounded(n * factor) for n in net)
-				if adjustment["row_wise"]
-				else rounded(allocated * factor)
-			)
-			if rounded(tax * rate) != tax * rate:
-				_invalid()
-			taxes.append(tax)
+		taxes = [Decimal(0)] * len(rows)
+		for line, raw in zip(net, raw_net, strict=True):
+			amounts, totals = [], []
+			total = line
+			for i, row in enumerate(rows):
+				basis = raw if row.get("inclusive") and not discount else line
+				tax = _base(row, basis, amounts, totals) * Decimal(row["rate"]) / 100
+				if adjustment["row_wise"]:
+					tax = rounded(tax)
+				amounts.append(tax)
+				total += tax
+				totals.append(total)
+				taxes[i] += tax
+		taxes = [rounded(t) for t in taxes]
+		if any(rounded(t * rate) != t * rate for t in taxes):
+			_invalid()
+		if (
+			not discount
+			and allocated + sum(t for t, row in zip(taxes, rows, strict=True) if row.get("inclusive"))
+			!= subtotal
+		):
+			frappe.throw(_("يتطلّب فرق تقريب الضريبة الشاملة مراجعة الفاتورة في النظام."))
 		return frappe._dict(net=net, discount=discount, taxes=taxes, total=allocated + sum(taxes))
 
 
@@ -238,8 +295,8 @@ def verify(doc, adjustment, projection):
 	for native, row, value in zip(doc.taxes, rows, projection.taxes, strict=True):
 		if (
 			native.account_head != row["account"]
-			or native.charge_type != "On Net Total"
-			or native.included_in_print_rate
+			or native.charge_type not in CHARGES
+			or _tax_row(native) != row
 			or Decimal(str(native.rate)) != Decimal(row["rate"])
 			or Decimal(str(native.tax_amount_after_discount_amount)) != sign * value
 			or Decimal(str(native.base_tax_amount_after_discount_amount)) != sign * value * rate

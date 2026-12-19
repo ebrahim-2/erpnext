@@ -1,3 +1,5 @@
+import { validateExchange } from "./operations.js";
+import { beginCash, validateCash } from "./pos.js";
 import { ruleFor } from "./approval.js";
 import { divided, taxAmounts, taxTotal } from "./taxes.js";
 import { settlementEntries, validateSettlement } from "./settlement.js";
@@ -112,7 +114,7 @@ export function controlAmount(body) {
 	return body.fx?.account_currency === body.currency ? amount : converted(amount, body.fx);
 }
 export function accountDelta(body, line) {
-	if (body.settlement && line.account_amount)
+	if ((body.settlement || body.exchange) && line.account_amount)
 		return (units(line.debit) > 0n ? 1n : -1n) * units(line.account_amount);
 	if (body.fx && line.account === body.control)
 		return (units(line.debit) > 0n ? 1n : -1n) * controlAmount(body);
@@ -165,6 +167,11 @@ export function entries(body, precision = 6) {
 	rows.unshift(
 		line(body.control, sale ? total : "0", sale ? "0" : total, sale ? "Customer" : "Supplier", body.party)
 	);
+	if (body.cash)
+		rows.push(
+			line(body.cash.account, total, "0"),
+			line(body.control, "0", total, "Customer", body.party)
+		);
 	return body.task === "return" ? rows.map((r) => ({ ...r, debit: r.credit, credit: r.debit })) : rows;
 }
 
@@ -208,7 +215,7 @@ export function invoiceMovements(body) {
 	check(
 		["sale", "purchase"].includes(kind) &&
 			!body.original &&
-			(!body.task || body.task === "return") &&
+			(!body.task || body.task === "return" || body.task === "order") &&
 			text(stock?.warehouse) &&
 			Object.keys(stock).length ===
 				(asset ? 3 : 2) + Number(tracked) + Number(standard) + Number(variance) &&
@@ -251,6 +258,15 @@ export function validate(body, precision = 6) {
 	check(Object.hasOwn(titles, body.kind) && id.test(body.operation) && /^\d{4}-\d\d-\d\d$/.test(body.date));
 	const text = (v) => typeof v === "string" && v.trim() && v.length <= 255;
 	check([body.actor, body.company, body.currency].every(text));
+	if (Object.hasOwn(body, "opening"))
+		check(
+			body.opening === true &&
+				body.kind === "journal" &&
+				!body.settlement &&
+				body.lines.some((r) => r.party_type)
+		);
+	if (Object.hasOwn(body, "cash")) validateCash(body, precision);
+	if (body.exchange) validateExchange(body, precision);
 	if (body.settlement) return validateSettlement(body, precision);
 	if (Object.hasOwn(body, "fx")) {
 		const fx = body.fx;
@@ -310,6 +326,7 @@ export function validate(body, precision = 6) {
 		rows.length >= 2 &&
 			rows.length <=
 				101 +
+					(body.cash ? 2 : 0) +
 					Object.keys(body.stock?.variance_accounts || {}).length +
 					(body.adjustment?.rows?.length || 0)
 	);
@@ -332,7 +349,7 @@ export function validate(body, precision = 6) {
 		credit += c;
 	}
 	check(debit > 0n && debit === credit, "يجب أن يتساوى المدين والدائن.");
-	return debit;
+	return body.cash ? debit / 2n : debit;
 }
 export function active(q) {
 	return Boolean(
@@ -346,6 +363,7 @@ export function active(q) {
 }
 // Whitelist the method and arguments even for locally restored requests.
 export function request(body) {
+	if (body.exchange) return ["erpnext.accounts.local_operations.record", { payload: body }];
 	if (body.settlement) return ["erpnext.accounts.local_settlement.post", { payload: body }];
 	const { actor, company, operation, date, currency, kind, original, lines, control } = body;
 	const base = { actor, company, operation, date };
@@ -372,12 +390,17 @@ export function request(body) {
 				control,
 				party: body.party,
 				total: body.total,
+				...(body.cash ? { cash: body.cash } : {}),
 				...(body.fx ? { fx: body.fx } : {}),
 				...(body.adjustment ? { adjustment: body.adjustment } : {}),
 				...(body.stock ? { stock: body.stock } : {}),
 			},
 		];
-	if (kind === "journal") return [module + "post", { ...base, currency, lines, remark: body.remark }];
+	if (kind === "journal")
+		return [
+			module + "post",
+			{ ...base, currency, lines, remark: body.remark, ...(body.opening ? { opening: true } : {}) },
+		];
 	if (kind === "payment") {
 		const { account, amount, supplier, against, outstanding, source } = body;
 		return [
@@ -401,6 +424,7 @@ export function enqueue(state, body, form, reviewedRule = ruleFor(body, state.da
 	const rule = ruleFor(queued, state.data);
 	check((rule ?? null) === reviewedRule, "تغيّر مسار الموافقة. راجع العملية قبل تأكيدها.");
 	if (rule) queued.workflow = rule;
+	if (body.cash) beginCash(state, body);
 	state.queue.push({ body: queued, created: Date.now(), ...(rule ? { hold: true } : {}) });
 	if (form) delete state.forms?.[form];
 	setDependencies(state.queue);
@@ -410,7 +434,12 @@ export function enqueue(state, body, form, reviewedRule = ruleFor(body, state.da
 // affect different stock bins, including a payment after a partial credit.
 function dependenciesFor(body, queue) {
 	const keys = bins(body);
-	if (body.task === "return" || body.kind === "payment" || body.kind === "collection") {
+	if (
+		body.task === "schedule" ||
+		body.task === "return" ||
+		body.kind === "payment" ||
+		body.kind === "collection"
+	) {
 		const origin =
 			body.source ||
 			(body.against &&
@@ -420,11 +449,17 @@ function dependenciesFor(body, queue) {
 						q.body.kind === (body.kind === "payment" ? "purchase" : "sale")
 				)?.body.operation);
 		if (origin) keys.push("invoice:" + origin);
-		else if (body.against) keys.push(JSON.stringify(["against", body.kind, body.against]));
+		else if (body.against)
+			keys.push(
+				JSON.stringify(["against", body.task === "schedule" ? "collection" : body.kind, body.against])
+			);
 	}
 	return keys;
 }
 function bins(body) {
+	// Reservations depend on earlier receipts and constrain later issues, without changing on-hand stock.
+	if (body.task === "order" && body.reserve)
+		return body.lines.map((r) => JSON.stringify([r.code, body.warehouse]));
 	if (body.stock) return tradeLines(body).map((r) => JSON.stringify([r.code, body.stock.warehouse]));
 	if (body.task !== "inventory") return [];
 	const keys = [JSON.stringify([body.item, body.warehouse])];

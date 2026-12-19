@@ -159,10 +159,19 @@ def _check_ledger(doc, expected):
 
 
 @frappe.whitelist(methods=["POST"])
-def post(actor: str, operation: str, company: str, date: str, currency: str, lines: list, remark: str):
+def post(
+	actor: str,
+	operation: str,
+	company: str,
+	date: str,
+	currency: str,
+	lines: list,
+	remark: str,
+	opening: bool = False,
+):
 	"""Validate and submit exactly once, or roll back the receipt with the voucher."""
 	org = _authorize(actor, company, "create")
-	payload = [JOURNAL, "post", company, date, currency, lines, remark]
+	payload = [JOURNAL, "opening" if opening else "post", company, date, currency, lines, remark]
 	key, digest, previous = local_sales._check_receipt(actor, operation, JOURNAL, payload)
 	if previous:
 		return previous
@@ -173,6 +182,11 @@ def post(actor: str, operation: str, company: str, date: str, currency: str, lin
 		frappe.throw(_("أدخل بيانًا نصيًا للقيد لا يتجاوز ٥٠٠ حرف."))
 	expected = _validate_lines(lines, currency)
 	accounts = _accounts(org, expected)
+	if opening and (
+		not any(party for _, _, party in expected)
+		or any(a.report_type != "Balance Sheet" for a in accounts.values())
+	):
+		frappe.throw(_("اختر طرفًا وحسابات الميزانية فقط للأرصدة الافتتاحية."))
 	if any(a.report_type == "Profit and Loss" for a in accounts.values()):
 		if not org.cost_center or not frappe.get_list(
 			"Cost Center", filters={"name": org.cost_center, "company": company, "disabled": 0, "is_group": 0}
@@ -184,10 +198,10 @@ def post(actor: str, operation: str, company: str, date: str, currency: str, lin
 		{
 			"company": company,
 			"posting_date": day,
-			"voucher_type": JOURNAL,
+			"voucher_type": "Opening Entry" if opening else JOURNAL,
 			"user_remark": remark,
 			"multi_currency": 0,
-			"is_opening": "No",
+			"is_opening": "Yes" if opening else "No",
 			"accounts": [],
 		}
 	)

@@ -146,3 +146,61 @@ class TestLocalTaxes(ERPNextTestSuite):
 		self.assertEqual(local_taxes.amounts(rows, adjustment).total, Decimal("30.44"))
 		adjustment.update(subtotal="20", discount="0.01", rounding="legacy")
 		self.assertEqual(local_taxes.amounts(rows[:2], adjustment).net, [Decimal("10"), Decimal("9.99")])
+
+	def test_inclusive_compound(self):
+		for kind in ("sale", "purchase"):
+			args = self._invoice(kind)
+			template = frappe.get_doc(local_taxes.TEMPLATES[kind], args["adjustment"]["template"])
+			template.taxes[0].included_in_print_rate = 1
+			accounts = frappe.get_all(
+				"Account",
+				filters={
+					"name": ["!=", template.taxes[0].account_head],
+					"company": self.company.name,
+					"account_type": "Tax",
+					"is_group": 0,
+					"disabled": 0,
+				},
+				pluck="name",
+				limit=2,
+			)
+			for charge, account in zip(
+				("On Previous Row Total", "On Previous Row Amount"), accounts, strict=True
+			):
+				template.append(
+					"taxes",
+					{
+						"charge_type": charge,
+						"account_head": account,
+						"description": charge,
+						"cost_center": self.company.cost_center,
+						"category": "Total",
+						"add_deduct_tax": "Add",
+						"rate": 5,
+						"row_id": 1,
+					},
+				)
+			template.save()
+			rows = next(
+				t["rows"] for t in local_taxes.snapshot(self.company.name)[kind] if t["name"] == template.name
+			)
+			args["adjustment"].update(rows=rows, discount="0", subtotal="220")
+			args["lines"][0]["rate"] = "110"
+			args["total"] = "232"
+			result = local_trade.post(**args)
+			invoice = frappe.get_doc(local_trade.INVOICES[kind], result["name"])
+			self.assertEqual(invoice.net_total, 200)
+			self.assertEqual(invoice.grand_total, 232)
+			self.assertEqual([r.tax_amount for r in invoice.taxes], [20, 11, 1])
+			args.pop("kind")
+			note = local_returns.record(
+				args
+				| dict(
+					operation=str(uuid4()),
+					task="return",
+					trade=kind,
+					source=args["operation"],
+					quantities=["1"],
+				)
+			)
+			self.assertEqual(frappe.db.get_value(invoice.doctype, note["name"], "grand_total"), -116)

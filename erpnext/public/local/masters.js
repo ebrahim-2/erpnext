@@ -101,22 +101,45 @@ export function masterDirectory({ data, queue }) {
 		} else if (b.action === "customer") customers.push({ ...record, customer_name: b.title });
 		else suppliers.push({ ...record, supplier_name: b.title });
 	}
-	const merge = (local, remote = []) => {
+	const edits = new Map();
+	for (const { body: b, review, resolved, included, blocked } of queue) {
+		if (b.task !== "operation" || review || resolved || included || blocked) continue;
+		const field = { customerEdit: "customer_name", supplierEdit: "supplier_name", itemEdit: "item_name" }[
+			b.mode
+		];
+		if (field) edits.set(field + b.target, b.value);
+		if (b.mode === "priceEdit") {
+			const r = data.operations?.priceEdit?.find((p) => p.name === b.target);
+			if (r) edits.set("price" + r.item + "|" + r.unit, b.value);
+		}
+	}
+	const merge = (local, remote = [], field) => {
+		if (edits.size)
+			remote = remote.map((r) => {
+				const name = edits.get(field + r.name),
+					price =
+						field === "item_name" &&
+						remote === data.items &&
+						edits.get("price" + r.name + "|" + r.stock_uom);
+				return name || price
+					? { ...r, ...(name ? { [field]: name } : {}), ...(price ? { reference: price } : {}) }
+					: r;
+			});
 		if (!local.length) return remote;
 		const known = new Set(remote.map((r) => r.name));
 		return [...local.filter((r) => !known.has(r.name)), ...remote];
 	};
 	return {
-		customers: merge(customers, data.customers),
-		suppliers: merge(suppliers, data.books?.suppliers),
-		items: merge(items, data.items),
-		buy_items: merge(items, data.books?.buy_items),
+		customers: merge(customers, data.customers, "customer_name"),
+		suppliers: merge(suppliers, data.books?.suppliers, "supplier_name"),
+		items: merge(items, data.items, "item_name"),
+		buy_items: merge(items, data.books?.buy_items, "item_name"),
 	};
 }
 
 // Resolve only typed fields of the same user's pending documents. Never match on display names.
 function references(body, queue, visit) {
-	if (body.task && !["return", "inventory"].includes(body.task)) return;
+	if (body.task && !["return", "inventory", "order"].includes(body.task)) return;
 	function match(row, key, type) {
 		if (!temporary(row[key])) return;
 		const operation = row[key].slice(prefix.length);

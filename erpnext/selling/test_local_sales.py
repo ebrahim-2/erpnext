@@ -134,6 +134,10 @@ class TestLocalSales(ERPNextTestSuite):
 		second = snapshot(self.args["company"], versions=versions)
 		self.assertEqual(first["customers"], second["customers"])
 		for section in (
+			"orders",
+			"pos",
+			"schedule",
+			"operations",
 			"items",
 			"recent",
 			"books",
@@ -155,7 +159,7 @@ class TestLocalSales(ERPNextTestSuite):
 
 		before = frappe.conf.get("local_offline_hours")
 		try:
-			for hours, expected in [(336, 168), (48, 48), (-1, 1)]:
+			for hours, expected in [(336, 336), (800, 720), (48, 48), (-1, 1)]:
 				frappe.conf.local_offline_hours = hours
 				self.assertEqual(snapshot(self.args["company"])["offline_hours"], expected)
 		finally:

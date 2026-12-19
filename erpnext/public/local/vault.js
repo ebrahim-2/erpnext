@@ -16,7 +16,8 @@ export function read(db, id) {
 	return new Promise((resolve, reject) => {
 		const table = db.transaction(store).objectStore(store);
 		const request = id ? table.get(id) : table.getAllKeys();
-		request.onsuccess = () => resolve(request.result);
+		request.onsuccess = () =>
+			resolve(id ? request.result : request.result.filter((key) => typeof key === "string"));
 		request.onerror = () => reject(request.error);
 	});
 }
@@ -37,7 +38,7 @@ async function deriveKey(passphrase, salt) {
 // Use a distinct authentication context so a backup cannot be mistaken for a local
 // database record, or opened on a different site sharing the same account name.
 const backupContext = codec.encode("erpnext:pending:v1:" + location.origin);
-const maxBytes = 8 * 1024 * 1024;
+const maxBytes = 64 * 1024 * 1024;
 
 export async function openBackup(file, passphrase) {
 	if (file.size <= 44 || file.size > maxBytes) throw new RangeError("backup size");
@@ -49,6 +50,15 @@ export async function openBackup(file, passphrase) {
 		bytes.subarray(28)
 	);
 	return JSON.parse(new TextDecoder().decode(decrypted));
+}
+
+// Store the encrypted outbox separately so corruption of a large catalog does not
+// also prevent recovery of pending vouchers. Both records share one transaction.
+export async function rescue(db, id, passphrase) {
+	const copy = await read(db, ["pending", id]);
+	if (!copy) return null;
+	await openBackup(copy.file, passphrase);
+	return copy;
 }
 
 export async function unlock(db, id, passphrase, initial) {
@@ -69,11 +79,16 @@ export async function unlock(db, id, passphrase, initial) {
 		  )
 		: initial;
 	if (state.version !== 1) throw new Error("version");
+	let lastPending;
 	let revision = old?.revision || 0;
 	let tail = Promise.resolve();
 	async function update(change) {
 		const next = structuredClone(state);
 		change(next);
+		const pending = next.queue.filter((q) => !q.invoice && !q.resolved).map((q) => q.body);
+		const snapshot = JSON.stringify(pending);
+		const changed = snapshot !== lastPending;
+		const copy = changed && pending.length ? await seal(pending, snapshot) : null;
 		const iv = crypto.getRandomValues(new Uint8Array(12));
 		const data = await crypto.subtle.encrypt(
 			{ name: "AES-GCM", iv, additionalData },
@@ -88,9 +103,14 @@ export async function unlock(db, id, passphrase, initial) {
 			const request = table.get(id);
 			request.onsuccess = () => {
 				if ((request.result?.revision || 0) !== revision) return tx.abort();
+				if (changed) {
+					if (copy) table.put(copy, ["pending", id]);
+					else table.delete(["pending", id]);
+				}
 				table.put({ salt, iv, data, revision: revision + 1 }, id);
 			};
 		});
+		lastPending = snapshot;
 		revision++;
 		Object.assign(state, next);
 	}
@@ -116,7 +136,10 @@ export async function unlock(db, id, passphrase, initial) {
 			.filter((item) => !item.invoice && !item.resolved)
 			.map((item) => item.body);
 		if (!pending.length) return null;
-		const bytes = codec.encode(JSON.stringify(pending));
+		return seal(pending, JSON.stringify(pending));
+	}
+	async function seal(pending, snapshot) {
+		const bytes = codec.encode(snapshot);
 		// Salt, IV and authentication tag take 16 + 12 + 16 bytes.
 		if (bytes.length + 44 > maxBytes) throw new RangeError("backup size");
 		const iv = crypto.getRandomValues(new Uint8Array(12));

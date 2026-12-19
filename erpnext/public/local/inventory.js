@@ -1,3 +1,4 @@
+import { attachScanner } from "./barcode.js";
 import {
 	tracked,
 	trackingLabel,
@@ -124,7 +125,11 @@ export function inventoryLabel(b, inventory) {
 	const code = b.stock ? first.code : b.item;
 	const item = inventory?.items.find((i) => i.name === code);
 	const action = b.stock
-		? b.task === "return"
+		? b.task === "order"
+			? b.trade === "sale"
+				? "إذن تسليم"
+				: "إيصال استلام مشتريات"
+			: b.task === "return"
 			? b.trade === "sale"
 				? "استلام مرتجع مبيعات"
 				: "صرف مرتجع مشتريات"
@@ -166,7 +171,12 @@ function projection({ data, queue }) {
 	for (const r of data.inventory.balances) {
 		const exact = decimal.test(r.qty);
 		const qty = exact ? units(r.qty) : 0n;
-		result.set(key(r.item, r.warehouse), { confirmed: qty, qty, conflict: !exact });
+		result.set(key(r.item, r.warehouse), {
+			confirmed: qty,
+			qty,
+			reserved: units(r.reserved || "0"),
+			conflict: !exact,
+		});
 	}
 	const get = (item, warehouse) => result.get(key(item, warehouse)) || { confirmed: 0n, qty: 0n };
 	for (const q of queue) {
@@ -188,6 +198,59 @@ function projection({ data, queue }) {
 		}
 	}
 	return get;
+}
+
+// Reservation requests reduce availability without changing physical stock.
+export function availableToReserve(state, code, warehouse, current = projection(state)(code, warehouse)) {
+	if (!state.data.inventory) return 0n;
+
+	if (current.conflict) return 0n;
+	const active = state.queue.filter(
+		(q) =>
+			q.body.task === "order" &&
+			!q.review &&
+			!q.blocked &&
+			!q.resolved &&
+			!q.hold &&
+			q.body.warehouse === warehouse
+	);
+	const reserved = new Set(active.filter((q) => q.body.reserve).map((q) => q.body.operation));
+	let available = current.qty - (current.reserved || 0n);
+	for (const { body: b, included } of active) {
+		if (included) continue;
+		const qty = units(b.lines.find((l) => l.code === code)?.qty || "0");
+		if (b.reserve) available -= qty;
+		else if (b.mode === "deliveryNote" && reserved.has(b.source)) available += qty;
+	}
+	return available > current.qty ? current.qty : available;
+}
+
+export function stockAlerts(state, item, warehouse, date, current = projection(state)(item.name, warehouse)) {
+	if (current.conflict) return [];
+	const alerts = [];
+	const available = availableToReserve(state, item.name, warehouse, current);
+	if (available < current.qty) alerts.push("المتاح بعد الحجز " + format(available));
+	const threshold = item.reorder?.[warehouse];
+	if (available <= 0n) alerts.push("نفد المخزون المتاح");
+	else if (threshold && Object.hasOwn(item.reorder, warehouse) && available <= units(threshold))
+		alerts.push("مخزون منخفض · حد إعادة الطلب " + format(units(threshold)));
+	if (item.has_batch_no && current.qty > 0n) {
+		const until = new Date(Date.parse(date) + 30 * 86400000).toISOString().slice(0, 10);
+		const lots = new Map(
+			item.batches.filter((r) => r.expiry && r.expiry <= until).map((r) => [r.batch, r])
+		);
+		const expiring = [...lots.values()]
+			.filter((r) => units(countBefore(state, item, warehouse, r.batch).qty) > 0n)
+			.sort((a, b) => a.expiry.localeCompare(b.expiry));
+		for (const lot of expiring.slice(0, 3))
+			alerts.push(
+				(lot.label || lot.batch) +
+					(lot.expiry < date ? " · انتهت الصلاحية " : " · تنتهي الصلاحية ") +
+					lot.expiry
+			);
+		if (expiring.length > 3) alerts.push("دفعات أخرى: " + (expiring.length - 3));
+	}
+	return alerts;
 }
 
 // A tracked item created here starts at zero. Hold its moves behind its
@@ -471,6 +534,8 @@ export function setupInventory({
 	item.placeholder = "الاسم أو الرمز أو الباركود";
 	item.maxLength = 255;
 	item.enterKeyHint = "search";
+	attachScanner(item);
+
 	const results = add(form, "div");
 	results.setAttribute("aria-live", "polite");
 	const action = field(form, "الحركة", "action", "select");
@@ -528,7 +593,10 @@ export function setupInventory({
 			"الرصيد " +
 			format(current.qty) +
 			uom +
-			(current.pending ? " · آخر رصيد مؤكد " + format(current.confirmed) + uom : "")
+			(current.pending ? " · آخر رصيد مؤكد " + format(current.confirmed) + uom : "") +
+			stockAlerts(vault.state, r, location, today(), current)
+				.map((text) => " · " + text)
+				.join("")
 		);
 	}
 

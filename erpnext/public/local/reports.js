@@ -1,3 +1,4 @@
+import { outputActions } from "./printing.js";
 import { accountDelta, active, entries, money, titles, tradeAmount, units, withCurrency } from "./ledger.js";
 
 import { projectedCosts } from "./valuation.js";
@@ -55,11 +56,35 @@ export function setupReports({ vault, currency, row, el }) {
 		draw();
 	};
 	const output = add(root, "div");
+	const exportPanel = outputActions(
+		root,
+		() => ({
+			title: view.selectedOptions[0].text,
+			company: vault.state.data.company,
+			date: vault.state.data.books.as_of,
+			reference: [
+				!account.parentElement.hidden && account.value,
+				!date.parentElement.hidden && date.value,
+				!party.parentElement.hidden && party.value,
+			]
+				.filter(Boolean)
+				.join(" · "),
+			status: [
+				note.textContent,
+				...Array.from(output.querySelectorAll(":scope > small,:scope > p"), (e) => e.textContent),
+			].join(" · "),
+			rows: Array.from(output.querySelectorAll(".entry"), (item) =>
+				Array.from(item.querySelectorAll("strong,small"), (e) => e.textContent)
+			),
+		}),
+		"طباعة التقرير وتصديره"
+	);
 
 	function draw() {
 		const { data, queue } = vault.state;
 		const books = data.books;
 		output.replaceChildren();
+		exportPanel.hidden = !books?.can_read_ledger;
 		if (!books?.can_read_ledger) {
 			note.textContent = "لا تتوفر نسخة من دفتر الأستاذ. تحقّق من صلاحياتك ثم زامن البيانات.";
 			for (const control of [view, account, date, party]) control.parentElement.hidden = true;
@@ -73,11 +98,11 @@ export function setupReports({ vault, currency, row, el }) {
 		account.parentElement.hidden = cash || view.value === "day";
 		const fmt = (value) => money(value, books.precision);
 		const accounts = new Map(accountsOf(data).map((a) => [a.name, a]));
-		const costs = view.value === "day" ? new Map() : projectedCosts(vault.state);
+		const costs = projectedCosts(vault.state);
 		const eligible = queue.filter(
 			(q) =>
 				active(q) ||
-				(q.body.task === "inventory" &&
+				((q.body.task === "inventory" || (q.body.task === "order" && q.body.stock)) &&
 					!q.included &&
 					!q.review &&
 					!q.resolved &&
@@ -86,7 +111,7 @@ export function setupReports({ vault, currency, row, el }) {
 					costs.has(q.body.operation))
 		);
 		const linesFor = (body) => [
-			...(body.task === "inventory" ? [] : entries(body)),
+			...(["order", "inventory"].includes(body.task) ? [] : entries(body)),
 			...(costs.get(body.operation) || []),
 		];
 		const local = eligible.filter(
@@ -140,8 +165,13 @@ export function setupReports({ vault, currency, row, el }) {
 				const changes = new Map();
 				for (const q of local) {
 					const b = q.body.original ? originals.get(q.body.original) : q.body;
-					if (!b || b.settlement || (b.kind || b.trade) !== kind || b.date !== books.as_of)
+					if (!b || b.task === "order" || b.settlement || b.date !== books.as_of) continue;
+					if (b.cash && kind === (b.task === "return" ? "payment" : "collection")) {
+						changes.set(b.currency, (changes.get(b.currency) || 0n) + tradeAmount(b));
+						if (!totals.has(b.currency)) totals.set(b.currency, "0");
 						continue;
+					}
+					if ((b.kind || b.trade) !== kind) continue;
 					const amount = ["sale", "purchase"].includes(kind) ? tradeAmount(b) : units(b.amount);
 					const delta = q.body.original || q.body.task === "return" ? -amount : amount;
 					changes.set(b.currency, (changes.get(b.currency) || 0n) + delta);
@@ -160,6 +190,28 @@ export function setupReports({ vault, currency, row, el }) {
 				}
 			}
 			if (!books.day) add(output, "p", "زامن البيانات لتنزيل ملخص اليوم.");
+			if (books.profit) {
+				const today = local.filter((q) => q.body.date === books.as_of);
+				const profit = profitSummary(
+					books.profit,
+					today.flatMap((q) => linesFor(q.body)),
+					accounts
+				);
+				const base = (v) => display(v, books.currency);
+				const missing =
+					books.perpetual &&
+					today.some(
+						({ body: b }) => b.stock && (b.kind || b.trade) === "sale" && !costs.has(b.operation)
+					);
+				row(
+					output,
+					"نتيجة اليوم التقديرية",
+					"إيرادات " + base(profit.income) + " · مصروفات " + base(profit.expenses),
+					missing ? "تكلفة المبيعات غير مكتملة" : base(profit.income - profit.expenses)
+				);
+				for (const [account, amount] of profit.byAccount)
+					if (amount) row(output, account, "مصروفات حسب الحساب", base(amount));
+			}
 			return;
 		}
 
@@ -170,7 +222,7 @@ export function setupReports({ vault, currency, row, el }) {
 				delta: accountDelta(q.body, line),
 				date: q.body.date,
 				description: [
-					q.body.task === "inventory"
+					["order", "inventory"].includes(q.body.task)
 						? "حركة مخزون"
 						: q.body.task === "return"
 						? "مرتجع " + titles[q.body.trade]
@@ -281,4 +333,21 @@ export function setupReports({ vault, currency, row, el }) {
 			account.add(new Option(a.name, a.name, false, a.name === current));
 		draw();
 	};
+}
+
+export function profitSummary(confirmed, local, accounts) {
+	let income = 0n,
+		expenses = 0n;
+	const byAccount = new Map();
+	function book(account, root, delta) {
+		if (root === "Income") income -= delta;
+		if (root === "Expense") {
+			expenses += delta;
+			byAccount.set(account, (byAccount.get(account) || 0n) + delta);
+		}
+	}
+	for (const r of confirmed) book(r.account, r.root, units(r.balance));
+	for (const l of local)
+		book(l.account, accounts.get(l.account)?.root_type, units(l.debit) - units(l.credit));
+	return { income, expenses, byAccount };
 }

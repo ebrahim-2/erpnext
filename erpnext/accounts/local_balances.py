@@ -211,7 +211,36 @@ def _warehouse_accounts(company, accounts):
 	return result
 
 
+def _profit_snapshot(company, accounts, day, precision):
+	if not accounts or not _can_read("GL Entry", ["debit", "credit"]):
+		return None
+	types = {r.name: r.root_type for r in accounts if r.root_type in ("Income", "Expense")}
+	if not types:
+		return None
+	gl = frappe.qb.DocType("GL Entry")
+	base = Cast_(Sum(Round(gl.debit, precision)) - Sum(Round(gl.credit, precision)), "varchar")
+	rows = (
+		frappe.get_query(gl, fields=[gl.account], ignore_permissions=False)
+		.where(gl.company == company.name)
+		.where(gl.account.isin(list(types)))
+		.where(gl.posting_date == day)
+		.where(gl.is_cancelled == 0)
+		.where(gl.voucher_type != "Period Closing Voucher")
+		.where(gl.finance_book.isnull() | gl.finance_book.isin(["", company.default_finance_book or ""]))
+		.select(base.as_("balance"))
+		.groupby(gl.account)
+		.orderby(gl.account)
+		.run()
+	)
+	return [
+		{"account": account, "root": types[account], "balance": _amount(balance, precision)}
+		for account, balance in rows
+	]
+
+
 def get_books(company: str):
+	from erpnext.accounts.local_schedule import credit_limits, party_snapshot
+
 	doc = frappe.get_doc("Company", company)
 	doc.check_permission("read")
 	day = today()
@@ -291,14 +320,14 @@ def get_books(company: str):
 	supplier_limit = item_limit = False
 	if permissions["journal"] or permissions["purchase"]:
 		suppliers, supplier_limit = _catalog(
-			"Supplier", ["name", "supplier_name", "default_currency"], {}, 1000
+			"Supplier", ["name", "supplier_name", "default_currency"], {}, 5000
 		)
 	if permissions["purchase"]:
 		buy_items, item_limit = _catalog(
 			"Item",
 			["name", "item_name", "stock_uom", "is_stock_item"],
 			{"has_variants": 0, "is_purchase_item": 1, "is_fixed_asset": 0},
-			2000,
+			10000,
 		)
 
 	return {
@@ -310,7 +339,14 @@ def get_books(company: str):
 		"closed": closed + [{**c, "kind": "payment"} for c in closed if c["kind"] == "collection"],
 		"permissions": permissions,
 		"can_read_ledger": bool(ledger_access),
+		"can_open": bool(
+			permissions["journal"]
+			and not frappe.db.exists("Period Closing Voucher", {"docstatus": 1, "company": company})
+		),
 		"accounts": accounts,
+		"profit": _profit_snapshot(doc, leaves, day, precision),
+		"party_balances": party_snapshot(doc, leaves, precision, day),
+		"credit_limits": credit_limits(doc) if ledger_access else {},
 		"defaults": {key: default(purpose) for key, purpose in DEFAULTS.items()},
 		"perpetual": bool(doc.enable_perpetual_inventory),
 		"warehouse_accounts": _warehouse_accounts(doc, accounts)

@@ -71,3 +71,20 @@ nav button{white-space:normal;line-height:1.3}
 #draftStatus{margin:0 0 6px}
 #inventory,#masters,#inventory fieldset,#masters fieldset,.entry>div{min-width:0;overflow-wrap:anywhere}
 #inventory select,#masters select{max-width:100%}
+
+@media print {
+ @page offlineA4 { size:A4; margin:12mm }
+ @page offlineReceipt { size:auto; margin:0 }
+ body:has(> #offline-sheet) > :not(#offline-sheet) { display:none!important }
+ #offline-sheet[hidden] { display:block!important; direction:rtl; font-family:Plex,Outfit,sans-serif; max-width:100%; margin:auto; overflow-wrap:anywhere; color:black; font-size:10pt; page:offlineReceipt }
+ #offline-sheet[data-paper="58"] { width:48mm }
+ #offline-sheet[data-paper="80"] { width:72mm }
+ #offline-sheet[data-paper="A4"] { width:100%; font-size:11pt; page:offlineA4 }
+ #offline-sheet h2,#offline-sheet h3 { text-align:center; margin:4pt 0; font-size:1.15em }
+ #offline-sheet p { color:black; font-size:1em; text-align:center }
+ #offline-sheet table { width:100%; border-collapse:collapse; table-layout:fixed }
+ #offline-sheet tr { break-inside:avoid; border-bottom:1px dotted #777 }
+ #offline-sheet td { padding:4pt 1pt; vertical-align:top }
+ #offline-sheet td:last-child { text-align:left }
+ #offline-sheet tr:last-child { font-weight:bold }
+}

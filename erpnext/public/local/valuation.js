@@ -109,12 +109,22 @@ function project({ data, queue }, candidate) {
 			if (after === 0n) bins.delete(id);
 			else bins.set(id, bin);
 			// Perpetual purchases already carry the inventory debit and price variance.
-			if (!books.perpetual || purchase) continue;
+			const receipt = b.task === "order" && purchase;
+			if (!books.perpetual || (purchase && !receipt)) continue;
 			const asset = books.warehouse_accounts?.[warehouse];
-			const offset = b.stock ? books.defaults.expense : books.defaults.adjustment;
+			const offset = receipt
+				? books.stock_account
+				: b.stock
+				? books.defaults.expense
+				: books.defaults.adjustment;
 			const delta = plus ? value : -value;
 			changes.set(asset, (changes.get(asset) || 0n) + delta);
-			if (b.action !== "transfer") changes.set(offset, (changes.get(offset) || 0n) - delta);
+			if (receipt && net[i] !== delta) {
+				const variance = b.stock.variance_accounts?.[item];
+				changes.set(variance, (changes.get(variance) || 0n) + net[i] - delta);
+			}
+			if (b.action !== "transfer")
+				changes.set(offset, (changes.get(offset) || 0n) - (receipt ? net[i] : delta));
 		}
 		if (complete && b === candidate) preview = total;
 		if (complete && changes.size && [...changes.keys()].every(Boolean)) {

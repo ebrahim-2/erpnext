@@ -139,6 +139,36 @@ def standard_rates(company, codes, *, lock=False):
 	}
 
 
+def _reorder_levels(items, warehouses, precision):
+	# Group-based rules need a complete group balance. Show only rules
+	# scoped to an individual visible warehouse on this device.
+	meta = frappe.get_meta("Item")
+	if meta.get_field("reorder_levels").permlevel not in meta.get_permlevel_access("read"):
+		return
+	fields = {"warehouse", "warehouse_group", "warehouse_reorder_level"}
+	if not fields.issubset(frappe.get_meta("Item Reorder").get_permitted_fieldnames(parenttype="Item")):
+		return
+	visible = {item.name: item for item in items}
+	for rule in frappe.get_all(
+		"Item Reorder",
+		filters={
+			"parenttype": "Item",
+			"parentfield": "reorder_levels",
+			"parent": ["in", list(visible)],
+			"warehouse": ["in", warehouses],
+			"warehouse_reorder_level": [">", 0],
+		},
+		fields=["parent", "warehouse", "warehouse_group", "warehouse_reorder_level"],
+		limit=0,
+	):
+		if rule.warehouse_group and rule.warehouse_group != rule.warehouse:
+			continue
+		levels = visible[rule.parent].setdefault("reorder", {})
+		level = _precise(rule.warehouse_reorder_level, precision)
+		if level > Decimal(levels.get(rule.warehouse, "0")):
+			levels[rule.warehouse] = format(level, "f")
+
+
 def snapshot(company):
 	from erpnext.accounts.local_trade_stock import variance_accounts
 
@@ -161,15 +191,15 @@ def snapshot(company):
 			"has_expiry_date",
 		],
 		order_by="modified desc, name",
-		limit=2001,
+		limit=10001,
 	)
 	for row in items:
 		row.valuation_method = row.valuation_method or comp.valuation_method
-	standard = [row.name for row in items[:2000] if row.valuation_method == "Standard Cost"]
+	standard = [row.name for row in items[:10000] if row.valuation_method == "Standard Cost"]
 	rates = standard_rates(company, standard)
 	variance = variance_accounts(company, list(rates)) if comp.enable_perpetual_inventory else {}
 	visible = _add_units(
-		[row for row in items[:2000] if row.valuation_method != "Standard Cost" or row.name in rates]
+		[row for row in items[:10000] if row.valuation_method != "Standard Cost" or row.name in rates]
 	)
 	for row in visible:
 		if row.name in rates:
@@ -184,11 +214,18 @@ def snapshot(company):
 	visible, limited = local_tracking.catalog(visible, company, warehouses, precision, can_batch)
 	balances = []
 	if visible and warehouses:
+		_reorder_levels(visible, warehouses, precision)
+		show_reserved = local_tracking._readable("Bin", ["reserved_stock"])
 		balances = [
 			{
 				"item": row.item_code,
 				"warehouse": row.warehouse,
 				"qty": format(_precise(row.actual_qty, precision), "f"),
+				**(
+					{"reserved": format(_precise(row.reserved_stock, precision), "f")}
+					if row.get("reserved_stock")
+					else {}
+				),
 			}
 			for row in frappe.get_list(
 				"Bin",
@@ -197,7 +234,8 @@ def snapshot(company):
 					"warehouse": ["in", warehouses],
 					"actual_qty": ["!=", 0],
 				},
-				fields=["item_code", "warehouse", "actual_qty"],
+				fields=["item_code", "warehouse", "actual_qty"]
+				+ (["reserved_stock"] if show_reserved else []),
 				order_by="item_code, warehouse",
 				limit=0,
 			)
@@ -211,7 +249,7 @@ def snapshot(company):
 		"can_invoice": _can_post(ENTRY),
 		"can_count": _can_post(COUNT, draft=True),
 		"can_batch": can_batch,
-		"limited": limited or len(items) > 2000 or len(standard) != len(rates),
+		"limited": limited or len(items) > 10000 or len(standard) != len(rates),
 	}
 
 

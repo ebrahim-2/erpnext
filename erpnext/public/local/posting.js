@@ -1,3 +1,13 @@
+import { scanItem, cashInputs, cashboxes, cashSummary, verifyCash } from "./pos.js";
+import { orderDetails, orderModes, orderForm, verifyOrder } from "./orders.js";
+import {
+	operationModes,
+	operationAllowed,
+	operationForm,
+	operationLabel,
+	verifyOperation,
+} from "./operations.js";
+import { checkCredit } from "./debts.js";
 import { ruleFor } from "./approval.js";
 import { estimatedMovement } from "./valuation.js";
 import { translatedBatchRef } from "./tracking.js";
@@ -43,15 +53,19 @@ const journalTypes = new Set([
 ]);
 const modes = {
 	...titles,
+	...orderModes,
+	...operationModes,
+	pos: "بيع نقدي سريع",
 	settleCustomer: "قبض بعدة عملات",
 	settleSupplier: "دفع بعدة عملات",
 	expense: "تسجيل مصروف",
+	opening: "أرصدة افتتاحية للعملاء والمورّدين",
 	transfer: "تحويل بين صندوقين أو حسابين",
 	advance: "قبض من عميل على الحساب",
 	pay: "دفع لمورّد على الحساب",
 };
 const cash = (a) => ["Cash", "Bank"].includes(a.account_type);
-const kindOf = (mode) => (Object.hasOwn(titles, mode) ? mode : "journal");
+const kindOf = (mode) => (mode === "pos" ? "sale" : Object.hasOwn(titles, mode) ? mode : "journal");
 function add(parent, tag, text = "") {
 	const node = document.createElement(tag);
 	node.textContent = text;
@@ -110,6 +124,7 @@ export function setupPosting({
 	const display = (value) =>
 		withCurrency(money(value, books().precision), currency[books().currency] || books().currency);
 	function displayTrade(b) {
+		if (b.mode === "remit") return withCurrency(b.amount, currency[b.code] || b.code);
 		if (b.settlement)
 			return (
 				display(units(b.settlement.total)) +
@@ -139,7 +154,7 @@ export function setupPosting({
 		);
 	}
 	function canCancel(q, state = vault.state) {
-		if (!q || q.hold || q.body.settlement) return false;
+		if (!q || q.hold || q.body.exchange || q.body.settlement || q.body.cash) return false;
 		const b = q.body;
 		if (!["sale", "purchase"].includes(b.kind)) return true;
 		if (
@@ -190,6 +205,7 @@ export function setupPosting({
 			const relevant = queue.filter(
 				(q) =>
 					(!q.included || q.hold) &&
+					q.body.task !== "schedule" &&
 					!q.resolved &&
 					(q.body.kind || q.body.task || !q.invoice) &&
 					((r.against &&
@@ -223,6 +239,7 @@ export function setupPosting({
 			if (
 				q.body.kind !== (pay ? "purchase" : "sale") ||
 				q.body.original ||
+				q.body.cash ||
 				q.body.fx ||
 				!active(q) ||
 				reversed(q)
@@ -292,9 +309,13 @@ export function setupPosting({
 			},
 		];
 	}
-	function journal() {
+	function journal(opening = false) {
 		const rows = add(panel, "div");
-		const options = accounts((a) => journalTypes.has(a.account_type));
+		const options = accounts(
+			(a) =>
+				journalTypes.has(a.account_type) &&
+				(!opening || ["Asset", "Liability", "Equity"].includes(a.root_type))
+		);
 		function append() {
 			if (rows.children.length >= 100) return;
 			const line = add(rows, "fieldset");
@@ -340,7 +361,7 @@ export function setupPosting({
 		button(panel, "إضافة سطر", append).dataset.addRow = "1";
 		return () => Array.from(rows.children, (r) => r.read());
 	}
-	function trade(sale) {
+	function trade(sale, pos = false) {
 		const { defaults } = books();
 		const fx = vault.state.data.fx,
 			base = books().currency;
@@ -353,7 +374,8 @@ export function setupPosting({
 			[base, ...(fx?.currencies || [])].map((name) => ({ name, label: label(name) })),
 			base
 		);
-		code.parentNode.hidden = !fxAvailable;
+		code.parentNode.hidden = pos || !fxAvailable;
+		code.disabled = pos;
 		const foreign = () => Boolean(code && code.value !== base);
 		const exchange = add(panel, "div");
 		const rateInput = field(exchange, "سعر الصرف", "conversionRate");
@@ -453,6 +475,7 @@ export function setupPosting({
 				: [];
 		let warehouse;
 		const selectedWarehouse = () => warehouse?.value || "";
+		const scan = pos ? field(panel, "رمز الصنف أو الباركود", "scan") : null;
 		const rows = add(panel, "div");
 		function append() {
 			if (rows.children.length >= 100) return;
@@ -519,6 +542,7 @@ export function setupPosting({
 			});
 		}
 		append();
+		if (scan) scanItem(scan, rows, items, stockCatalog(vault.state), append, number);
 		button(panel, "إضافة صنف", append).dataset.addRow = "1";
 		{
 			warehouse = field(
@@ -537,10 +561,11 @@ export function setupPosting({
 			};
 		}
 		const readTax = taxFields(panel, vault, sale, field, number);
+		const readCash = pos ? cashInputs(panel, vault, field, number) : null;
 		add(
 			panel,
 			"p",
-			"فاتورة آجلة. " +
+			(pos ? "فاتورة نقدية مع سند قبض. " : "فاتورة آجلة. ") +
 				(warehouses.length
 					? "اختر المستودع لتحديث المخزون بالفاتورة نفسها. لا تسجّل الحركة مرة أخرى."
 					: "لا تُحدّث هذه الفاتورة المخزون.")
@@ -556,6 +581,7 @@ export function setupPosting({
 				Array.from(rows.children, (r, i) => [lines[i].code, r.pick()]).filter(([, pick]) => pick)
 			);
 			const extras = {};
+			if (pos) extras.cash = readCash(sum);
 			if (foreign()) {
 				const mapping = mappings.get(party.value);
 				if (!canUse(mapping) || mapping.account !== control.value)
@@ -644,7 +670,22 @@ export function setupPosting({
 		el("inputError").textContent = el("estimate").textContent = "";
 		const mode = selector.value;
 		if (!mode) return;
-		if (mode.startsWith("settle"))
+		if (Object.hasOwn(orderModes, mode))
+			read = orderForm({ mode, panel, vault, field, button, add, number, date, estimate });
+		else if (Object.hasOwn(operationModes, mode))
+			read = operationForm({
+				mode,
+				panel,
+				vault,
+				field,
+				button,
+				add,
+				number,
+				date,
+				estimate,
+				currency,
+			});
+		else if (mode.startsWith("settle"))
 			read = settlementForm({
 				panel,
 				vault,
@@ -657,14 +698,19 @@ export function setupPosting({
 				estimate,
 				pay: mode === "settleSupplier",
 			});
+		else if (mode === "pos") read = trade(true, true);
 		else if (mode === "sale" || mode === "purchase") read = trade(mode === "sale");
 		else if (["payment", "collection"].includes(mode)) read = receipt(mode === "payment");
 		else {
-			const lines = mode === "journal" ? journal() : simple(mode);
+			const lines = ["journal", "opening"].includes(mode) ? journal(mode === "opening") : simple(mode);
 			const remark = field(panel, "البيان", "remark", null, mode === "journal" ? "" : modes[mode]);
 			remark.maxLength = 500;
 			remark.inputMode = "text";
-			read = () => ({ lines: lines(), remark: remark.value.trim() });
+			read = () => ({
+				lines: lines(),
+				remark: remark.value.trim(),
+				...(mode === "opening" ? { opening: true } : {}),
+			});
 		}
 	}
 	function base(kind) {
@@ -697,11 +743,14 @@ export function setupPosting({
 		}
 	}
 	function verify(b) {
+		if (b.task === "order") return verifyOrder(vault.state, b, today());
+		if (b.task === "operation") return verifyOperation(vault.state, b, today());
 		const info = books(),
 			kind = b.settlement ? "journal" : b.kind,
 			action = (b.original ? "cancel_" : "") + kind;
 		if (
 			!info.permissions[action] ||
+			(b.opening && !info.can_open) ||
 			b.company !== vault.state.data.company ||
 			(b.fx?.base_currency || b.currency) !== info.currency ||
 			!info.from_date ||
@@ -741,7 +790,30 @@ export function setupPosting({
 				throw new RangeError("تغيّر قالب الضريبة أو إعدادات التقريب. راجع الفاتورة.");
 		}
 		if (b.settlement) verifySettlement(vault.state, b);
+		if (b.exchange) {
+			const x = b.exchange,
+				current = vault.state.data.settlement;
+			if (
+				!current?.rates.some(
+					(r) =>
+						r.quote === x.quote &&
+						r.currency === x.code &&
+						r.rate === x.rate &&
+						r.kind === x.side &&
+						r.center === x.center &&
+						r.date <= b.date &&
+						(!r.expires || b.date < r.expires)
+				) ||
+				!current.accounts.some(
+					(a) => a.name === x.foreign && a.account_currency === x.code && cash(a)
+				) ||
+				!info.accounts.some((a) => a.name === x.base && cash(a))
+			)
+				throw new RangeError("راجع عملة الصندوق وسعر الصرف.");
+		}
+		if (b.cash) verifyCash(vault.state, b);
 		const total = validate(b, info.precision);
+		if (b.kind === "sale" && !b.original && !b.cash) checkCredit(vault.state, b);
 		const fx = vault.state.data.fx;
 		const currentParty =
 			b.fx &&
@@ -779,6 +851,8 @@ export function setupPosting({
 				...(vault.state.data.settlement?.accounts || []),
 			].find((r) => r.name === name);
 			if (!a) throw new RangeError("تحقّق من صلاحية الحساب وعملته.");
+			if (b.opening && !["Asset", "Liability", "Equity"].includes(a.root_type))
+				throw new RangeError("اختر حسابات الميزانية فقط للأرصدة الافتتاحية.");
 			const balance = units(a.balance) + delta;
 			if (
 				(balance < 0n && a.balance_must_be === "Debit") ||
@@ -795,14 +869,17 @@ export function setupPosting({
 		reviewedRule = ruleFor(b, vault.state.data) ?? null;
 		el("postError").textContent = "";
 		el("previewTitle").textContent =
-			(b.original ? "عكس " : "") +
-			titles[b.kind] +
-			" · " +
-			(b.fx || b.settlement ? displayTrade(b) : display(total));
+			b.task === "operation"
+				? modes[b.mode]
+				: (b.original ? "عكس " : "") +
+				  (b.opening ? modes.opening : b.task ? modes[b.mode] : titles[b.kind]) +
+				  " · " +
+				  (b.fx || b.settlement ? displayTrade(b) : display(total));
 		el("previewDetail").textContent = [
 			b.company,
 			b.date,
 			masterName(vault.state, b.party || b.customer || b.supplier),
+			b.cash && cashSummary(b, books().precision, currency),
 			b.fx && "سعر الصرف " + b.fx.rate,
 			b.remark,
 			b.against || b.source?.slice(0, 8),
@@ -824,12 +901,19 @@ export function setupPosting({
 						withCurrency(money(discount, books().precision), currency[b.currency] || b.currency)
 				);
 		}
-		for (const r of entries(b)) row(out, r.account, masterName(vault.state, r.party), lineValue(b, r));
+		if (b.task) add(out, "small", b.task === "order" ? orderDetails(b) : operationLabel(b));
+		else
+			for (const r of entries(b))
+				row(out, r.account, masterName(vault.state, r.party), lineValue(b, r));
 		if (b.stock) {
-			add(out, "strong", (b.kind === "sale" ? "صرف من " : "استلام في ") + b.stock.warehouse);
+			add(
+				out,
+				"strong",
+				((b.kind || b.trade) === "sale" ? "صرف من " : "استلام في ") + b.stock.warehouse
+			);
 			for (const l of b.lines) {
 				const before = units(b.stock.before[l.code]);
-				const after = before + (b.kind === "sale" ? -1n : 1n) * units(l.qty);
+				const after = before + ((b.kind || b.trade) === "sale" ? -1n : 1n) * units(l.qty);
 				row(
 					out,
 					[
@@ -862,7 +946,9 @@ export function setupPosting({
 	form.onsubmit = (e) => {
 		e.preventDefault();
 		try {
-			preview({ ...base(kindOf(selector.value)), ...read() });
+			const b = { ...base(kindOf(selector.value)), ...read() };
+			if (b.task) delete b.kind;
+			preview(b);
 		} catch (err) {
 			el("inputError").textContent = err.message;
 		}
@@ -880,6 +966,8 @@ export function setupPosting({
 			verify(b);
 			await vault.commit((s) => {
 				if (b.settlement) verifySettlement(s, b);
+				if (b.task === "operation") verifyOperation(s, b, today());
+				if (b.task === "order") verifyOrder(s, b, today());
 				verifyInvoiceStock(s, b);
 				if (s.queue.some((q) => q.body.operation === b.operation))
 					throw new RangeError("سُجلت العملية سابقًا.");
@@ -907,6 +995,8 @@ export function setupPosting({
 		notice(
 			ruleFor(b, vault.state.data)
 				? "حُفظ طلب الموافقة على الجهاز."
+				: b.task
+				? "حُفظت العملية على الجهاز. تابع حالة المزامنة في السجل."
 				: "تم الترحيل على الجهاز. تابع حالة الاعتماد في السجل."
 		);
 		sync();
@@ -914,10 +1004,15 @@ export function setupPosting({
 	function refresh() {
 		const data = books();
 		const modesAllowed = data?.can_read_ledger
-			? Object.keys(modes).filter(
-					(m) =>
-						data.permissions[kindOf(m)] &&
-						(!m.startsWith("settle") || vault.state.data.settlement)
+			? Object.keys(modes).filter((m) =>
+					Object.hasOwn(orderModes, m)
+						? vault.state.data.orders?.includes(m)
+						: Object.hasOwn(operationModes, m)
+						? operationAllowed(vault.state.data, m)
+						: (m !== "pos" || cashboxes(vault.state).length) &&
+						  (m !== "opening" || data.can_open) &&
+						  data.permissions[kindOf(m)] &&
+						  (!m.startsWith("settle") || vault.state.data.settlement)
 			  )
 			: [];
 		const visible = modesAllowed.length > 0;
@@ -936,6 +1031,7 @@ export function setupPosting({
 			vault.state.data.versions?.fx,
 			vault.state.data.versions?.taxes,
 			vault.state.data.versions?.settlement,
+			vault.state.data.versions?.operations,
 			vault.state.data.versions?.items,
 			vault.state.data.versions?.customers,
 			vault.state.data.inventory?.warehouses,
@@ -955,7 +1051,7 @@ export function setupPosting({
 			data.suppliers?.map((r) => r.name),
 			data.buy_items?.map((r) => r.name),
 			vault.state.queue
-				.filter((q) => ["master", "batch"].includes(q.body.task) && !q.included)
+				.filter((q) => ["master", "batch", "operation"].includes(q.body.task) && !q.included)
 				.map((q) => [q.body.operation, q.invoice, q.review, q.resolved]),
 		]);
 		if (next !== signature) {
@@ -989,7 +1085,11 @@ export function setupPosting({
 	function history(q, parent, retry) {
 		const b = q.body,
 			kind = b.kind;
-		const label = (b.original ? "عكس " : "") + titles[kind] + " · " + (q.invoice || short(b));
+		const label =
+			(b.original ? "عكس " : "") +
+			(b.opening ? modes.opening : titles[kind]) +
+			" · " +
+			(q.invoice || short(b));
 		const state = q.resolved
 			? q.closed
 				? "انتهت المراجعة دون ترحيل"
@@ -1007,6 +1107,8 @@ export function setupPosting({
 			: "مرحّل محليًا";
 		const detail = [
 			b.date,
+			b.cash && cashSummary(b, books().precision, currency),
+			q.payment,
 			b.remark || masterName(vault.state, b.party || b.customer || b.supplier),
 			b.against || b.source?.slice(0, 8),
 			b.original?.slice(0, 8),

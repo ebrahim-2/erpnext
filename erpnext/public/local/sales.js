@@ -1,3 +1,7 @@
+import { orderDetails, orderRoute } from "./orders.js";
+import { operationLabel, operationRoute, evidenceAction } from "./operations.js";
+import { voucherActions } from "./printing.js";
+import { scheduleLabel } from "./debts.js";
 import { approvals, decisionLabel } from "./approval.js";
 import { translatedBatchRef, batchLabel, resolveBatchRefs } from "./tracking.js";
 import { setupCashCount, cashCountLabel } from "./cash_count.js";
@@ -28,7 +32,7 @@ import {
 let posting, refreshDebts, refreshReports;
 import { setupBackup } from "./backup.js";
 import { setupCollections } from "./collect.js";
-import { openDatabase, read, unlock } from "./vault.js";
+import { openDatabase, read, rescue, unlock } from "./vault.js";
 
 let refreshCollections, inventory, masters, cashCount, recovery;
 const el = (id) => document.getElementById(id);
@@ -38,7 +42,8 @@ const today = () =>
 		new Date()
 	);
 const localTime = (ms) => new Date(ms).toLocaleString("ar-YE", { dateStyle: "short", timeStyle: "short" });
-const expiry = (data) => Math.min(data.offline_hours || 24, 168) * 3600000;
+const expiry = (data) => Math.min(data.offline_hours || 24, 720) * 3600000;
+let profileId;
 let db,
 	vault,
 	auth,
@@ -75,11 +80,13 @@ async function api(method, data, workflow) {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), 20000);
 	try {
-		const options = { cache: "no-store", redirect: "error", signal: controller.signal };
+		const headers = profileId ? { "X-ERPNext-Profile": profileId } : {};
+		const options = { headers, cache: "no-store", redirect: "error", signal: controller.signal };
 		if (data)
 			Object.assign(options, {
 				method: "POST",
 				headers: {
+					...headers,
 					"Content-Type": "application/json",
 					"X-Frappe-CSRF-Token": auth.csrf,
 					...(workflow ? { "X-ERPNext-Workflow": workflow } : {}),
@@ -88,6 +95,16 @@ async function api(method, data, workflow) {
 			});
 		const path = method.startsWith("erpnext.") ? method : "erpnext.selling.local_sales." + method;
 		const response = await fetch("/api/method/" + path, options);
+		if (response.headers.get("X-ERPNext-Profile-Revoked") === "1") {
+			await new Promise((resolve, reject) => {
+				const tx = db.transaction("profiles", "readwrite");
+				tx.oncomplete = resolve;
+				tx.onabort = () => reject(tx.error);
+				tx.objectStore("profiles").put(true, ["revoked", profileId]);
+			});
+			if (vault) lock();
+			throw new Error("revoked");
+		}
 		if (!response.ok) {
 			let reason = "";
 			if (response.status === 417 || response.status === 422) {
@@ -115,6 +132,11 @@ async function install() {
 		]);
 		if (!ready.active || ready.scope !== registration.scope) throw new Error("scope");
 		const persisted = await navigator.storage?.persisted?.();
+		const space = await navigator.storage?.estimate?.();
+		if (space?.quota && space.quota - space.usage < 32 * 1024 * 1024) {
+			el("ready").textContent = "مساحة الجهاز منخفضة. زامن العمليات ونزّل نسخة احتياطية قبل المتابعة.";
+			return;
+		}
 		el("ready").textContent = persisted
 			? "جاهز للعمل دون اتصال"
 			: "ملفات التطبيق جاهزة. زامن بانتظام، فقد يفرغ المتصفح مساحة التخزين.";
@@ -172,6 +194,25 @@ el("access").onsubmit = async (event) => {
 	try {
 		await navigator.locks.request("erpnext-sales:" + id, { ifAvailable: true }, async (token) => {
 			if (!token) return notice("الملف مفتوح في تبويب آخر. أغلقه ثم حاول مجددًا.");
+			profileId = id;
+			let revoked = await read(db, ["revoked", id]);
+			if (!setup && auth) {
+				try {
+					auth = await api("session");
+					if (revoked) {
+						await new Promise((resolve, reject) => {
+							const tx = db.transaction("profiles", "readwrite");
+							tx.objectStore("profiles").delete(["revoked", id]);
+							tx.oncomplete = resolve;
+							tx.onabort = () => reject(tx.error);
+						});
+						revoked = false;
+					}
+				} catch (error) {
+					if (error.message === "revoked") throw error;
+				}
+			}
+			if (revoked) return notice("أوقف المسؤول هذا الملف. تواصل معه لاستعادة العمليات المعلّقة.");
 			let initial;
 			if (setup) {
 				const data = await api("snapshot", { company: el("company").value });
@@ -204,7 +245,7 @@ el("access").onsubmit = async (event) => {
 			masters = setupMasters(context);
 			cashCount = setupCashCount(context);
 			posting = setupPosting({ ...context, returns: setupReturns(context) });
-			refreshDebts = setupDebts({ vault, el, row, currency, today });
+			refreshDebts = setupDebts(context);
 			refreshReports = setupReports({ vault, currency, row, el });
 			refreshCollections = setupCollections({
 				vault,
@@ -220,6 +261,7 @@ el("access").onsubmit = async (event) => {
 			el("access").reset();
 			el("gate").hidden = true;
 			el("workspace").hidden = el("lock").hidden = false;
+			el("account").title = id;
 			el("account").textContent =
 				"ملف " +
 				id.slice(0, 6) +
@@ -245,14 +287,31 @@ el("access").onsubmit = async (event) => {
 			await new Promise((resolve) => window.addEventListener("pagehide", resolve, { once: true }));
 		});
 	} catch (err) {
-		if (err.name === "OperationError") notice("تعذّر فتح الملف. تحقّق من عبارة المرور.");
-		else if (!setup && (err.status || err.name === "TypeError"))
+		if (err.message === "revoked") notice("أوقف المسؤول هذا الملف.");
+		else if (err.name === "OperationError") {
+			const copy = await rescue(db, id, password).catch(() => null);
+			if (
+				copy &&
+				window.confirm(
+					"تعذّر فتح الملف. هل تريد تنزيل نسخة مشفّرة من العمليات المعلّقة لاستعادتها في ملف جديد؟"
+				)
+			) {
+				const link = document.createElement("a");
+				link.download = "recovery-" + Date.now() + ".erpbackup";
+				link.href = URL.createObjectURL(copy.file);
+				link.click();
+				setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+			}
+			notice(
+				copy ? "جهّز ملفًا جديدًا واستعد النسخة من السجل." : "تعذّر فتح الملف. تحقّق من عبارة المرور."
+			);
+		} else if (!setup && (err.status || err.name === "TypeError"))
 			notice(
 				"يلزم اتصال وتسجيل دخول لتحديث صلاحيات الملف بعد انتهاء مهلة العمل دون اتصال. عملياتك محفوظة."
 			);
 		else notice("تعذّر تجهيز الملف. تحقّق من الاتصال والصلاحيات ومساحة التخزين.");
 	} finally {
-		el("enter").disabled = false;
+		if (!locked) el("enter").disabled = false;
 	}
 };
 
@@ -377,11 +436,19 @@ function render() {
 				if (!syncing) sync(id);
 				else notice("انتظر اكتمال المزامنة ثم أعد المحاولة.");
 			});
+			voucherActions(out.lastElementChild, vault, q, currency);
+			evidenceAction(out.lastElementChild, q, { vault, notice, sync, render, today });
 			continue;
 		}
 		const task = info.task;
 		const lines =
-			task === "return"
+			task === "order"
+				? orderDetails(info)
+				: task === "schedule"
+				? scheduleLabel(info)
+				: task === "operation"
+				? operationLabel(info)
+				: task === "return"
 				? [
 						info.trade === "sale" ? "مرتجع مبيعات" : "مرتجع مشتريات",
 						masterName(vault.state, info.party),
@@ -413,7 +480,7 @@ function render() {
 		const entry = row(
 			out,
 			task ? lines : masterName(vault.state, info.customer),
-			[info.date, q.invoice, task ? "" : lines, q.review && !q.resolved ? q.reason : ""]
+			[info.date, q.invoice, q.payment, task ? "" : lines, q.review && !q.resolved ? q.reason : ""]
 				.filter(Boolean)
 				.join(" · "),
 			q.resolved
@@ -433,9 +500,17 @@ function render() {
 				: "بانتظار المزامنة",
 			q.resolved ? "resolved" : q.invoice && !q.hold ? "accepted" : q.review ? "review" : "pending"
 		);
+		voucherActions(entry, vault, q, currency);
+		if (info.mode === "remit") evidenceAction(entry, q, { vault, notice, sync, render, today });
 		if (q.invoice && task) {
 			const route =
-				task === "return"
+				task === "order"
+					? orderRoute(info)
+					: task === "operation"
+					? operationRoute(info)
+					: task === "schedule"
+					? "todo"
+					: task === "return"
 					? info.trade === "sale"
 						? "sales-invoice"
 						: "purchase-invoice"
@@ -583,7 +658,10 @@ el("invoice").onsubmit = async (event) => {
 async function download(state) {
 	const pending = state.queue
 		.filter(
-			(q) => (q.body.kind || ["inventory", "return"].includes(q.body.task)) && !q.invoice && !q.resolved
+			(q) =>
+				(q.body.kind || ["inventory", "return", "order"].includes(q.body.task)) &&
+				!q.invoice &&
+				!q.resolved
 		)
 		.map((q) => q.body.operation);
 	const versions = state.data.versions || {};
@@ -593,6 +671,10 @@ async function download(state) {
 	const waiting = state.queue.filter((q) => q.hold && !q.resolved).map((q) => q.body.operation);
 	const data = await api("snapshot", { company: state.data.company, pending, versions, invoices, waiting });
 	for (const key of [
+		"orders",
+		"pos",
+		"schedule",
+		"operations",
 		"customers",
 		"items",
 		"books",
@@ -615,6 +697,9 @@ async function download(state) {
 	return data;
 }
 const taskMethods = {
+	order: "erpnext.selling.local_orders.record",
+	schedule: "erpnext.accounts.local_schedule.record",
+	operation: "erpnext.accounts.local_operations.record",
 	approval: "erpnext.accounts.local_approval.decide",
 	batch: "erpnext.stock.local_lots.create",
 	inventory: "erpnext.stock.local_inventory.record",
@@ -684,6 +769,8 @@ async function sync(recheck) {
 				const current = s.queue.find((r) => r.body.operation === q.body.operation);
 				if (ack) {
 					current.invoice = ack.name;
+					if (current.body.mode === "photo") delete current.body.image;
+					if (ack.payment) current.payment = ack.payment;
 					current.hold = Boolean(ack.waiting);
 					if (current.body.task === "batch") {
 						for (const r of s.queue) if (!r.invoice && !r.resolved) resolveBatchRefs(s, r.body);
@@ -718,6 +805,7 @@ async function sync(recheck) {
 			notice("تحتاج بعض العمليات إلى مراجعة. افتح السجل لمراجعة السبب قبل إعادة الإرسال.");
 		else if (!vault.state.queue.some((q) => !q.invoice && !q.resolved)) notice();
 	} catch (err) {
+		if (locked) return;
 		if ([401, 403].includes(err.status)) {
 			el("workspace").prepend(el("login"));
 			el("login").hidden = false;
@@ -727,10 +815,20 @@ async function sync(recheck) {
 			notice("مساحة التخزين غير كافية. لا تمسح بيانات المتصفح، وحرر مساحة ثم أعد المزامنة.");
 		status(err.status ? "توقفت المزامنة" : navigator.onLine ? "بانتظار الاتصال" : "دون اتصال");
 		retry = Math.min(6, retry + 1);
+		if (!navigator.onLine && vault.state.queue.some((q) => !q.invoice && !q.review && !q.resolved)) {
+			navigator.serviceWorker.ready
+				.then((reg) => reg.sync?.register("erpnext-pending"))
+				.catch(() => {});
+		}
 	} finally {
-		syncing = el("sync").disabled = false;
-		timer = setTimeout(() => sync(), rerun ? 0 : retry ? Math.min(120000, 2000 * 2 ** retry) : 300000);
-		rerun = false;
+		if (!locked) {
+			syncing = el("sync").disabled = false;
+			timer = setTimeout(
+				() => sync(),
+				rerun ? 0 : retry ? Math.min(120000, 2000 * 2 ** retry) : 300000
+			);
+			rerun = false;
+		}
 	}
 }
 el("lock").onclick = lock;
@@ -751,6 +849,9 @@ for (const b of document.querySelectorAll("nav button"))
 	};
 document.addEventListener("visibilitychange", () => {
 	if (!document.hidden && vault && !locked) sync();
+});
+navigator.serviceWorker?.addEventListener("message", (e) => {
+	if (e.data === "erpnext-reconnect" && navigator.onLine && vault && !locked) sync();
 });
 window.addEventListener("online", () => sync());
 window.addEventListener("offline", () => status("دون اتصال"));

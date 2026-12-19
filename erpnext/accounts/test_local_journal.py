@@ -117,3 +117,17 @@ class TestLocalJournal(ERPNextTestSuite):
 		period.append("closed_documents", {"document_type": "Journal Entry", "closed": 1})
 		period.insert()
 		self.assertRaises(ClosedAccountingPeriod, post, **self.args)
+
+	def test_customer_supplier_opening(self):
+		args = self.args | {"opening": True}
+		self.assertRaises(frappe.ValidationError, post, **args)
+		args["lines"] = [
+			_line("Debtors - _TC", debit="75", party_type="Customer", party="_Test Customer"),
+			_line("_Test Payable - _TC", credit="75", party_type="Supplier", party="_Test Supplier"),
+		]
+		result = post(**args)
+		self.assertEqual(post(**args), result)
+		self.assertRaises(frappe.ValidationError, post, **(args | {"opening": False}))
+		doc = frappe.get_doc("Journal Entry", result["name"])
+		self.assertEqual(doc.voucher_type, "Opening Entry")
+		self.assertEqual(doc.is_opening, "Yes")
