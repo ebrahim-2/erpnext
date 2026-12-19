@@ -62,6 +62,18 @@ function reconcileNetwork() {
 			default: frappe.datetime.get_today(),
 			reqd: 1,
 		},
+		{
+			fieldname: "statement_file",
+			fieldtype: "HTML",
+			options:
+				'<label>كشف الشبكة الاختياري CSV<input type="file" accept=".csv"></label><p>رقم الحوالة,النوع,العملة,المبلغ,عملة العمولة,العمولة</p>',
+		},
+		{
+			fieldname: "balances",
+			fieldtype: "Small Text",
+			label: "أرصدة اختيارية بعد خصم العمولات · سطر لكل عملة · الرمز، رصيد البداية، رصيد النهاية",
+			placeholder: "YER,1000,800",
+		},
 		{ fieldname: "results", fieldtype: "HTML" },
 	];
 	const dialog = new frappe.ui.Dialog({
@@ -70,6 +82,12 @@ function reconcileNetwork() {
 		primary_action_label: "مطابقة",
 		async primary_action(values) {
 			const out = dialog.fields_dict.results.$wrapper.empty();
+			const file = dialog.fields_dict.statement_file.$wrapper.find("input")[0].files[0];
+			if (file) {
+				if (!file.size || file.size > 2000000)
+					return frappe.msgprint("اختر كشفًا غير فارغ حتى مليوني بايت.");
+				values.statement = await file.text();
+			}
 			const result = await frappe.xcall(
 				"erpnext.accounts.doctype.remittance_record.remittance_record.reconcile_network",
 				values
@@ -77,6 +95,17 @@ function reconcileNetwork() {
 			out.empty();
 			const add = (text) => $("<p>").text(text).appendTo(out);
 			add("حسب تاريخ تسجيل الحوالة وصلاحياتك. قارن المبالغ بكشف الشبكة. العمولة مستقلة.");
+			if (result.comparison) {
+				add("فروق الكشف · " + result.comparison.issues.length);
+				for (const issue of result.comparison.issues) add(issue.join(" · "));
+				add(
+					"العملة · صافي الحركة في النظام · في الكشف · عمولة النظام · عمولة الكشف · فرق الصافي بعد العمولة"
+				);
+				for (const row of result.comparison.totals) add(row.join(" · "));
+				if (result.comparison.closing.length)
+					add("العملة · البداية · النهاية المحسوبة · نهاية الكشف · الفرق");
+				for (const row of result.comparison.closing) add(row.join(" · "));
+			}
 			for (const row of result.rows) {
 				$("<h5>")
 					.text(

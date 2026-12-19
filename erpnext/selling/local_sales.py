@@ -26,7 +26,14 @@ def _can_collect():
 def check_profile():
 	"""Block disabled work profiles at reconnect. Standard permissions still apply to every request."""
 	revoked = frappe.conf.get("local_revoked_profiles")
-	if revoked and frappe.get_request_header("X-ERPNext-Profile") in revoked:
+	profile = (
+		frappe.get_request_header("X-ERPNext-Profile")
+		if revoked or getattr(frappe.local, "request", None)
+		else None
+	)
+	if profile and (
+		(revoked and profile in revoked) or frappe.db.get_value("Local Work Device", profile, "revoked")
+	):
 		frappe.local.response_headers["X-ERPNext-Profile-Revoked"] = "1"
 		raise frappe.PermissionError
 
@@ -150,13 +157,15 @@ def snapshot(
 		"can_sell": can_sell,
 		"time_zone": get_system_timezone(),
 		"offline_hours": min(720, max(1, cint(frappe.conf.get("local_offline_hours", 24)))),
-		"inventory": local_inventory.snapshot(company),
+		"inventory": None if books["sales_only"] else local_inventory.snapshot(company),
 		"cash_count": local_cash_count.snapshot(company) if books["can_read_ledger"] else None,
 		"masters": local_masters.snapshot(company),
 		"books": books,
 		"fx": local_fx.snapshot(company) if books["can_read_ledger"] else None,
 		"taxes": local_taxes.snapshot(company) if books["can_read_ledger"] else None,
-		"approvals": local_approval.snapshot(company, waiting or []),
+		"approvals": {"rules": {}, "items": [], "statuses": {}}
+		if books["sales_only"]
+		else local_approval.snapshot(company, waiting or []),
 		"open_invoices": _open_invoices(company, invoices or []) if books["can_read_ledger"] else [],
 		"payables": local_payment.snapshot(company) if books["permissions"]["payment"] else None,
 		"confirmed": _confirmed(company, pending or []),
@@ -305,7 +314,7 @@ def _add_stock(items, company):
 
 
 def _add_reference_prices(items, currency, customers=None):
-	"""Cache eligible base-unit suggestions. Cashiers still review explicit invoice rates."""
+	"""Cache eligible unit suggestions. Cashiers still review explicit invoice rates."""
 	from erpnext.accounts.local_balances import _can_read
 
 	fields = [
@@ -346,10 +355,10 @@ def _add_reference_prices(items, currency, customers=None):
 	seen = set()
 	for price in prices:
 		item = by_code[price.item_code]
-		key = (item.name, price.price_list, price.customer or "")
+		key = (item.name, price.price_list, price.customer or "", price.uom)
 		if (
 			key in seen
-			or item.stock_uom != price.uom
+			or not price.uom
 			or (price.valid_upto and getdate(price.valid_upto) < getdate())
 			or (price.customer and price.customer not in visible)
 			or not price.price_list_rate
@@ -360,6 +369,7 @@ def _add_reference_prices(items, currency, customers=None):
 		item.setdefault("prices", []).append(
 			dict(
 				name=price.name,
+				uom=price.uom,
 				list=price.price_list,
 				customer=price.customer or "",
 				rate=format(Decimal(str(price.price_list_rate)), "f"),
@@ -368,7 +378,7 @@ def _add_reference_prices(items, currency, customers=None):
 				default=price.price_list == default,
 			)
 		)
-		if price.price_list == default and not price.customer:
+		if price.uom == item.stock_uom and price.price_list == default and not price.customer:
 			item["reference"] = price.price_list_rate
 
 

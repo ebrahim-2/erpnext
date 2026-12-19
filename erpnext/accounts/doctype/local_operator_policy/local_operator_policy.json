@@ -1,0 +1,118 @@
+{
+ "doctype": "DocType",
+ "name": "Local Operator Policy",
+ "module": "Accounts",
+ "autoname": "hash",
+ "track_changes": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "company",
+  "cost_center",
+  "warehouse",
+  "maximum",
+  "discount",
+  "allow_return",
+  "allow_cancel",
+  "allow_rate",
+  "sales_only"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "label": "المستخدم",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 0,
+   "options": "User"
+  },
+  {
+   "fieldname": "company",
+   "label": "الشركة",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 0,
+   "options": "Company"
+  },
+  {
+   "fieldname": "cost_center",
+   "label": "مركز التكلفة",
+   "fieldtype": "Link",
+   "reqd": 0,
+   "in_list_view": 0,
+   "read_only": 0,
+   "options": "Cost Center"
+  },
+  {
+   "fieldname": "warehouse",
+   "label": "المستودع",
+   "fieldtype": "Link",
+   "reqd": 0,
+   "in_list_view": 0,
+   "read_only": 0,
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "maximum",
+   "label": "حد العملية بعملة الشركة",
+   "fieldtype": "Float",
+   "reqd": 0,
+   "in_list_view": 1,
+   "read_only": 0,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "discount",
+   "label": "أقصى خصم بالمئة",
+   "fieldtype": "Percent",
+   "reqd": 0,
+   "in_list_view": 0,
+   "read_only": 0,
+   "non_negative": 1,
+   "default": "100"
+  },
+  {
+   "fieldname": "allow_return",
+   "label": "السماح بالمرتجع",
+   "fieldtype": "Check",
+   "reqd": 0,
+   "in_list_view": 0,
+   "read_only": 0
+  },
+  {
+   "fieldname": "allow_cancel",
+   "label": "السماح بالإلغاء",
+   "fieldtype": "Check",
+   "reqd": 0,
+   "in_list_view": 0,
+   "read_only": 0
+  },
+  {
+   "fieldname": "allow_rate",
+   "label": "السماح بسعر يدوي",
+   "fieldtype": "Check",
+   "reqd": 0,
+   "in_list_view": 0,
+   "read_only": 0
+  },
+  {
+   "fieldname": "sales_only",
+   "fieldtype": "Check",
+   "label": "ملف مبيعات دون تكاليف أو دفتر محلي (مسودات فقط)"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

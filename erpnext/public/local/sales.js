@@ -708,6 +708,17 @@ const taskMethods = {
 	cash_count: "erpnext.accounts.local_cash_count.record",
 };
 let rerun = false;
+async function pulse() {
+	const queue = vault.state.queue.filter((q) => !q.resolved);
+	const result = await api("erpnext.accounts.local_control.pulse", {
+		company: vault.state.data.company,
+		pending: queue.filter((q) => !q.invoice).length,
+		review: queue.filter((q) => q.review || q.blocked || q.hold).length,
+		version: 21,
+	});
+	return result.upgrade;
+}
+
 async function sync(recheck) {
 	if (!vault || locked) return;
 	if (expired()) return;
@@ -726,6 +737,10 @@ async function sync(recheck) {
 		)
 			return lock();
 		el("login").hidden = true;
+		if (await pulse()) {
+			status("حدّث التطبيق للمزامنة");
+			return;
+		}
 		let interrupted = false;
 		// Resolve against the latest committed queue. A previous acknowledgement
 		// may have replaced temporary local names in a dependent invoice.
@@ -798,6 +813,7 @@ async function sync(recheck) {
 			if (blocked.some((q) => !q.blocked)) rerun = true;
 		});
 		render();
+		await pulse();
 		if (interrupted) throw new Error("retry");
 		retry = 0;
 		status("متصل");

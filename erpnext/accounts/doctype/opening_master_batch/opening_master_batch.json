@@ -1,0 +1,10 @@
+{
+ "doctype":"DocType","name":"Opening Master Batch","module":"Accounts","autoname":"hash","engine":"InnoDB",
+ "field_order":["company","records","reverted"],
+ "fields":[
+ {"fieldname":"company","fieldtype":"Link","options":"Company","label":"الشركة","reqd":1,"read_only":1,"in_list_view":1},
+ {"fieldname":"records","fieldtype":"Long Text","label":"السجلات","reqd":1,"read_only":1},
+ {"fieldname":"reverted","fieldtype":"Check","label":"تم التراجع","read_only":1,"in_list_view":1}
+ ],
+ "permissions":[{"role":"System Manager","read":1}]
+}

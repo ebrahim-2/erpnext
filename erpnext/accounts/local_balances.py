@@ -248,8 +248,14 @@ def get_books(company: str):
 	# Device money uses integer millionths. Never truncate companies that
 	# configure finer currency precision.
 	supported = 0 <= precision <= 6
+	sales_only = bool(
+		frappe.db.get_value(
+			"Local Operator Policy", dict(company=company, user=frappe.session.user), "sales_only"
+		)
+	)
 	ledger_access = (
 		supported
+		and not sales_only
 		and _can_read(
 			"Account", ["account_type", "root_type", "account_currency", "freeze_account", "disabled"]
 		)
@@ -329,6 +335,7 @@ def get_books(company: str):
 			{"has_variants": 0, "is_purchase_item": 1, "is_fixed_asset": 0},
 			10000,
 		)
+		_purchase_history(company, suppliers, buy_items)
 
 	return {
 		"currency": doc.default_currency,
@@ -339,6 +346,7 @@ def get_books(company: str):
 		"closed": closed + [{**c, "kind": "payment"} for c in closed if c["kind"] == "collection"],
 		"permissions": permissions,
 		"can_read_ledger": bool(ledger_access),
+		"sales_only": sales_only,
 		"can_open": bool(
 			permissions["journal"]
 			and not frappe.db.exists("Period Closing Voucher", {"docstatus": 1, "company": company})
@@ -364,3 +372,47 @@ def get_books(company: str):
 		"buy_items": buy_items,
 		"limited": supplier_limit or item_limit,
 	}
+
+
+def _purchase_history(company, suppliers, items):
+	"""Only read child prices from submitted invoices visible to this operator."""
+	headers = ["name", "supplier", "posting_date", "currency"]
+	fields = ["parent", "item_code", "uom", "rate"]
+	if not items or not suppliers or not _can_read("Purchase Invoice", headers):
+		return
+	if not set(fields).issubset(
+		get_permitted_fields("Purchase Invoice Item", parenttype="Purchase Invoice", permission_type="read")
+	):
+		return
+	invoices = frappe.get_list(
+		"Purchase Invoice",
+		filters={
+			"company": company,
+			"docstatus": 1,
+			"is_return": 0,
+			"supplier": ["in", [s.name for s in suppliers]],
+		},
+		fields=headers,
+		order_by="posting_date desc,creation desc",
+		limit=500,
+	)
+	if not invoices or not all(r.supplier and r.posting_date and r.currency for r in invoices):
+		return
+	by_item = {i.name: i for i in items}
+	by_invoice = {i.name: i for i in invoices}
+	rows = frappe.get_all(
+		"Purchase Invoice Item",
+		filters={
+			"parenttype": "Purchase Invoice",
+			"parent": ["in", list(by_invoice)],
+			"item_code": ["in", list(by_item)],
+		},
+		fields=fields,
+		order_by="creation desc,idx",
+		limit=10000,
+	)
+	for row in sorted(rows, key=lambda r: by_invoice[r.parent].posting_date, reverse=True):
+		inv = by_invoice[row.parent]
+		history = by_item[row.item_code].setdefault("history", [])
+		if len(history) < 30:
+			history.append([inv.supplier, str(inv.posting_date), row.uom, str(row.rate), inv.currency])

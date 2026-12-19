@@ -182,6 +182,11 @@ export function scanItem(scan, rows, items, catalog, append, number) {
 			return;
 		}
 		const increment = pack?.factor || "1";
+		if (item && (item.dataset.pack || record?.stock_uom) !== (pack?.unit || record?.stock_uom)) {
+			scan.setCustomValidity("استخدم سطرًا مستقلًا لكل وحدة بيع.");
+			scan.reportValidity();
+			return;
+		}
 		if (item) {
 			const qty = item.closest("fieldset").querySelector("[name=qty]");
 			try {
@@ -199,15 +204,23 @@ export function scanItem(scan, rows, items, catalog, append, number) {
 			item.value = matches[0].name;
 			item.closest("fieldset").querySelector("[name=qty]").value = increment;
 			item.dispatchEvent(new Event("change", { bubbles: true }));
+			if (pack && pack.unit !== record.stock_uom) {
+				item.dataset.pack = pack.unit;
+				item.closest("fieldset").prices?.(true);
+			}
 		}
 		scan.value = "";
 		scan.dispatchEvent(new Event("input", { bubbles: true }));
 	};
 }
 
-export function priceOptions(item, party, day) {
+export function priceOptions(item, party, day, unit = item?.stock_uom) {
 	const prices = (item?.prices || []).filter(
-		(p) => (!p.customer || p.customer === party) && p.start <= day && (!p.end || day <= p.end)
+		(p) =>
+			(!p.uom || p.uom === unit) &&
+			(!p.customer || p.customer === party) &&
+			p.start <= day &&
+			(!p.end || day <= p.end)
 	);
 	return prices.sort(
 		(a, b) => Number(b.default) - Number(a.default) || Number(!!b.customer) - Number(!!a.customer)

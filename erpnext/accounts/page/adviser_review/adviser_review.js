@@ -6,6 +6,81 @@ frappe.pages["adviser-review"].on_page_load = function (wrapper) {
 		title: "مراجعة التأسيس",
 		single_column: true,
 	});
+	page.add_menu_item("مراجعة اليوم", () =>
+		frappe.prompt(
+			[
+				{
+					fieldname: "posting_date",
+					fieldtype: "Date",
+					label: "تاريخ المراجعة",
+					reqd: 1,
+					default: frappe.datetime.get_today(),
+				},
+			],
+			async (values) => {
+				const data = await frappe.xcall("erpnext.accounts.pilot_review.daily", {
+					company: company.get_value(),
+					...values,
+				});
+				const dialog = new frappe.ui.Dialog({
+					title: "مراجعة اليوم",
+					fields: [{ fieldname: "summary", fieldtype: "HTML" }],
+				});
+				const line = (msg) => $("<p>").text(msg).appendTo(dialog.fields_dict.summary.$wrapper);
+				line("السندات المتاحة " + data.vouchers + " · ملاحظات " + data.issues.length);
+				for (const row of data.issues) line(row.join(" · "));
+				for (const row of data.exchange)
+					line("صافي فروق الصرف · " + row.join(" · ") + " " + data.currency);
+				if (data.backup) line("آخر نسخة خارجية · " + data.backup);
+				for (const row of data.devices)
+					line("جهاز · المستخدم وآخر اتصال والمعلّق وللمراجعة · " + row.join(" · "));
+				for (const row of data.activity) line("نشاط المزامنة · " + row.join(" · "));
+				dialog.show();
+			},
+			"مراجعة اليوم",
+			"عرض"
+		)
+	);
+	if (frappe.user.has_role("System Manager")) {
+		page.add_menu_item("حدود الموظفين", () => frappe.set_route("List", "Local Operator Policy"));
+		page.add_menu_item("أجهزة العمل", () => frappe.set_route("List", "Local Work Device"));
+		page.add_menu_item("إعداد قوالب الأدوار", () =>
+			frappe.confirm("إنشاء القوالب الناقصة فقط دون تعيين مستخدمين؟", async () => {
+				await frappe.xcall("erpnext.accounts.local_control.prepare_roles");
+				frappe.set_route("List", "Role Profile");
+			})
+		);
+	}
+	page.add_menu_item("مطابقة ملفات الافتتاح", () => reviewFiles(company.get_value()));
+	if (frappe.user.has_role("System Manager"))
+		page.add_menu_item("التراجع عن دفعة", () =>
+			frappe.prompt(
+				[
+					{
+						fieldname: "batch",
+						fieldtype: "Link",
+						options: "Opening Master Batch",
+						label: "رقم الدفعة",
+						reqd: 1,
+					},
+				],
+				({ batch }) => {
+					const name = company.get_value();
+					frappe.confirm(
+						"حذف سجلات الدفعة " +
+							frappe.utils.escape_html(batch) +
+							" غير المستخدمة وغير المعدّلة؟",
+						async () => {
+							await frappe.xcall(
+								"erpnext.accounts.page.adviser_review.opening_review.undo_masters",
+								{ batch, company: name }
+							);
+							frappe.show_alert("تم التراجع عن الدفعة");
+						}
+					);
+				}
+			)
+		);
 	const body = $('<div class="p-3" lang="ar" dir="rtl" aria-live="polite">').appendTo(page.main);
 	const labels = {
 		default_currency: "العملة الأساسية",
@@ -35,6 +110,63 @@ frappe.pages["adviser-review"].on_page_load = function (wrapper) {
 		change: refresh,
 	});
 	page.set_secondary_action("تحديث", refresh);
+	page.add_menu_item("إعداد حسب النشاط", () => {
+		const options = {
+			تجزئة: [
+				["POS Profile", "نقطة البيع"],
+				["Mode of Payment", "طرق الدفع"],
+				["Item Price", "أسعار البيع"],
+				["Warehouse", "المستودعات"],
+			],
+			"جملة وتوزيع": [
+				["Price List", "قوائم الأسعار"],
+				["Payment Terms Template", "شروط السداد"],
+				["Warehouse", "المستودعات"],
+				["Promotional Scheme", "العروض"],
+			],
+			خدمات: [
+				["Item", "الخدمات"],
+				["Project", "المشاريع"],
+				["Cost Center", "مراكز التكلفة"],
+				["Payment Terms Template", "شروط السداد"],
+			],
+			"تحويلات وصرافة": [
+				["Branch Exchange Rate", "أسعار الفروع"],
+				["Account", "الحسابات"],
+				["Remittance Record", "الحوالات"],
+				["Cashbox Close", "جرد الصندوق"],
+			],
+		};
+		frappe.prompt(
+			[
+				{
+					fieldname: "kind",
+					fieldtype: "Select",
+					label: "النشاط",
+					reqd: 1,
+					options: Object.keys(options).join("\n"),
+				},
+			],
+			({ kind }) => {
+				const dialog = new frappe.ui.Dialog({
+					title: kind,
+					fields: [{ fieldname: "links", fieldtype: "HTML" }],
+				});
+				for (const [doctype, label] of options[kind])
+					if (frappe.model.can_read(doctype))
+						$("<button type='button' class='btn btn-default m-1'>")
+							.text(label)
+							.on("click", () => {
+								dialog.hide();
+								frappe.set_route("List", doctype);
+							})
+							.appendTo(dialog.fields_dict.links.$wrapper);
+				dialog.show();
+			},
+			"خطوات الإعداد",
+			"عرض"
+		);
+	});
 	page.add_menu_item("مراجعة بيانات الافتتاح", () => reviewOpening(company.get_value()));
 	$(wrapper).on("show", refresh);
 
@@ -214,5 +346,75 @@ async function reviewOpening(company) {
 		link.click();
 		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 	});
+	dialog.show();
+}
+
+function reviewFiles(company) {
+	if (!company) return frappe.msgprint("اختر الشركة أولًا.");
+	const path = "erpnext.accounts.page.adviser_review.opening_review.";
+	const admin = frappe.user.has_role("System Manager");
+	const fields = [
+		{
+			fieldname: "files",
+			fieldtype: "HTML",
+			options:
+				'<label>اختر ملفات CSV بأسماء النماذج الأصلية<input type="file" accept=".csv" multiple></label>',
+		},
+	];
+	if (admin)
+		for (const [fieldname, label, options] of [
+			["item_group", "مجموعة الأصناف", "Item Group"],
+			["customer_group", "مجموعة العملاء", "Customer Group"],
+			["supplier_group", "مجموعة الموردين", "Supplier Group"],
+			["territory", "المنطقة", "Territory"],
+		])
+			fields.push({ fieldname, label, fieldtype: "Link", options });
+	fields.push({ fieldname: "results", fieldtype: "HTML" });
+	const dialog = new frappe.ui.Dialog({
+		title: "مطابقة ملفات الافتتاح",
+		fields,
+		primary_action_label: "مطابقة الملفات",
+		async primary_action() {
+			const out = dialog.fields_dict.results.$wrapper.empty();
+			const files = Array.from(dialog.fields_dict.files.$wrapper.find("input")[0].files);
+			if (!files.length || files.length > 12) return frappe.msgprint("اختر من ملف واحد إلى ١٢ ملفًا.");
+			const sheets = {};
+			for (const file of files) {
+				const key = file.name.replace(/\.csv$/i, "");
+				if (file.size > 2000000 || key in sheets) return frappe.msgprint("راجع حجم الملف واسمه.");
+				sheets[key] = await file.text();
+			}
+			const data = await frappe.xcall(path + "review_batch", { company, sheets });
+			const line = (text) => $("<p>").text(text).appendTo(out);
+			line("السجلات " + data.count + " · الأخطاء " + data.errors);
+			for (const row of [...data.issues, ...data.totals]) line(row.join(" · "));
+			if (data.errors) return;
+			if (admin && Object.keys(sheets).every((k) => ["العملاء", "الموردون", "الأصناف"].includes(k))) {
+				$("<button type='button' class='btn btn-default'>")
+					.text("استيراد السجلات الأساسية")
+					.appendTo(out)
+					.on("click", () =>
+						frappe.confirm(
+							"إضافة " +
+								data.count +
+								" سجلًا أساسيًا مشتركًا بين الشركات؟ يُسجّل العملاء والموردون كشركات. احتفظ بربط الرموز الجديدة.",
+							async () => {
+								const result = await frappe.xcall(path + "import_masters", {
+									company,
+									sheets,
+									groups: dialog.get_values(),
+								});
+								out.empty();
+								line("رقم الدفعة · " + result.batch);
+								for (const row of result.mapping) line(row.join(" · "));
+							}
+						)
+					);
+			} else line("استخدم قوالب الاستيراد الأصلية للبيانات المالية ثم أعد المطابقة.");
+		},
+	});
+	dialog.fields_dict.files.$wrapper
+		.find("input")
+		.on("change", () => dialog.fields_dict.results.$wrapper.empty());
 	dialog.show();
 }

@@ -120,3 +120,22 @@ it("restricts price suggestions to active lists and the selected customer", asyn
     ["100", "70"]
   );
 });
+
+it("keeps package and stock unit prices independent", async () => {
+  const { priceOptions } = await import("../../public/local/pos.js");
+  const item = {
+    stock_uom: "Nos",
+    prices: [
+      { uom: "Box", rate: "216", start: "2026-01-01" },
+      { uom: "Nos", rate: "25", start: "2026-01-01" },
+    ],
+  };
+  assert.deepEqual(
+    priceOptions(item, "", "2026-01-01").map((p) => p.rate),
+    ["25"]
+  );
+  assert.deepEqual(
+    priceOptions(item, "", "2026-01-01", "Box").map((p) => p.rate),
+    ["216"]
+  );
+});

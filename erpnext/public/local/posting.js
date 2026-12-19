@@ -528,6 +528,14 @@ export function setupPosting({
 						"إضافة " + pack.label + " · " + pack.factor + " " + unit.textContent,
 						() => {
 							try {
+								if (units(number(qty.value) || "0") > 0n && item.dataset.pack !== pack.unit) {
+									qty.setCustomValidity("ابدأ بكمية صفر لإضافة عبوة بسعرها المستقل.");
+									qty.reportValidity();
+									qty.oninput = () => qty.setCustomValidity("");
+									return;
+								}
+								item.dataset.pack = pack.unit;
+								prices(true);
 								qty.value = money(
 									units(number(qty.value) || "0") + units(pack.factor)
 								).replace(/\.?0+$/, "");
@@ -538,9 +546,41 @@ export function setupPosting({
 						}
 					);
 				}
-				const options = sale && !foreign() ? priceOptions(current, party.value, date.value) : [];
+				if (!sale)
+					for (const [vendor, day, uom, value, code] of current?.history || []) {
+						if (vendor === party.value)
+							add(
+								choices,
+								"small",
+								"شراء سابق · " + day + " · " + code + " " + value + " / " + uom
+							);
+					}
+				const selected = record?.units?.find((u) => u.unit === item.dataset.pack);
+				let options =
+					sale && !foreign() ? priceOptions(current, party.value, date.value, selected?.unit) : [];
+				if (selected && options.length) {
+					const factor = units(selected.factor);
+					options = options
+						.map((p) => {
+							const total = units(p.rate) * 1000000n;
+							return total % factor === 0n ? { ...p, rate: money(total / factor) } : null;
+						})
+						.filter(Boolean);
+					add(
+						choices,
+						"small",
+						selected.label +
+							" · " +
+							(options.length
+								? "سعر الوحدة محسوب من العبوة"
+								: "راجع سعر الوحدة لتعذر القسمة بدقة")
+					);
+				} else if (selected && sale && !foreign())
+					options = priceOptions(current, party.value, date.value);
 				function price(p) {
-					return p.default && !p.customer ? String(current.reference ?? p.rate) : p.rate;
+					return !selected && p.default && !p.customer
+						? String(current.reference ?? p.rate)
+						: p.rate;
 				}
 				if (reset || !rate.value || (suggested && rate.value === suggested)) {
 					suggested = options[0]?.default ? price(options[0]) : "";
@@ -554,6 +594,8 @@ export function setupPosting({
 			}
 			line.prices = prices;
 			item.onchange = () => {
+				delete item.dataset.pack;
+				qty.setCustomValidity("");
 				current = items.find((r) => r.name === item.value);
 				unit.textContent = current?.unit || current?.stock_uom || "";
 				prices(true);

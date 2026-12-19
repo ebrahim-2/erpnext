@@ -120,3 +120,174 @@ def preview(company: str, sheet: str, text: str):
 		return _parse(sheet, text, currencies, doc.default_currency)
 	except csv.Error:
 		frappe.throw(_("تعذّرت قراءة الملف. احفظه بصيغة CSV بترميز UTF-8."))
+
+
+MASTERS = {
+	"العملاء": ("Customer", "customer_name"),
+	"الموردون": ("Supplier", "supplier_name"),
+	"الأصناف": ("Item", "item_name"),
+}
+
+
+def _batch(company, sheets):
+	from erpnext.accounts.pilot_review import manager
+
+	doc = manager(company)
+	if (
+		not sheets
+		or not set(sheets) <= set(SHEETS)
+		or sum(len(t.encode()) for t in sheets.values()) > 8000000
+	):
+		frappe.throw(_("استخدم أسماء النماذج الأصلية وحجمًا إجماليًا حتى ثمانية ملايين بايت."))
+	rows = {}
+	issues = []
+	totals = []
+	for label, text in sheets.items():
+		result = preview(company, label, text)
+		issues.extend([label, n, msg] for n, msg in result["issues"])
+		totals.extend([label, *t] for t in result["totals"])
+		rows[label] = [
+			[_clean(v) for v in row]
+			for row in list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))[1:]
+			if any(v.strip() for v in row)
+		]
+	if issues:
+		return rows, issues, totals
+	ids = {k: {r[0] for r in rows.get(k, [])} for k in MASTERS}
+	refs = {
+		"العملاء": ["ديون العملاء"],
+		"الموردون": ["مستحقات الموردين"],
+		"الأصناف": ["الأسعار", "المخزون الافتتاحي", "الباركود"],
+	}
+	for label, (dt, field) in MASTERS.items():
+		requested = set(ids[label])
+		for other in refs[label]:
+			requested.update(row[int(other == "الباركود")] for row in rows.get(other, []))
+		requested.update(
+			row[1]
+			for row in rows.get("الفواتير المفتوحة", [])
+			if label == ("العملاء" if row[0] == "بيع" else "الموردون")
+		)
+		if not requested:
+			continue
+		names = [r[1] for r in rows.get(label, [])]
+		existing = frappe.get_list(
+			dt,
+			or_filters=[["name", "in", list(requested)], [field, "in", names or [""]]],
+			fields=["name", field],
+			limit=0,
+		)
+		live = {r.name for r in existing}
+		known = {r[field].casefold() for r in existing}
+		for i, row in enumerate(rows.get(label, []), 2):
+			if row[0] in live or (dt != "Item" and row[1].casefold() in known):
+				issues.append([label, i, "الرمز أو الاسم موجود مسبقًا"])
+			known.add(row[1].casefold())
+		for missing in sorted(requested - live - ids[label]):
+			issues.append([label, 0, "رمز غير موجود أو غير متاح · " + missing])
+	if rows.get("الباركود"):
+		frappe.has_permission("Item", "read", throw=True)
+		# Flag collisions without disclosing the linked item.
+		existing = set(
+			frappe.get_all(
+				"Item Barcode", filters={"barcode": ["in", [r[0] for r in rows["الباركود"]]]}, pluck="barcode"
+			)
+		)
+		for i, r in enumerate(rows["الباركود"], 2):
+			if r[0] in existing:
+				issues.append(["الباركود", i, "باركود مستخدم"])
+	for side, label in (("بيع", "ديون العملاء"), ("شراء", "مستحقات الموردين")):
+		debts = {(r[0], r[1].upper()) for r in rows.get(label, [])}
+		for i, (kind, party, _number, code, _amount) in enumerate(rows.get("الفواتير المفتوحة", []), 2):
+			if side == kind and (party, code.upper()) in debts:
+				issues.append(["الفواتير المفتوحة", i, "راجع تكرار الدين مع " + label])
+	cash = {r[0] for r in rows.get("النقد", [])}
+	for i, row in enumerate(rows.get("البنوك", []), 2):
+		if row[0] in cash:
+			issues.append(["البنوك", i, "الحساب مكرر في النقد"])
+	if rows.get("ميزان الافتتاح"):
+		ledger = defaultdict(Decimal)
+		for r in frappe.get_list(
+			"GL Entry",
+			filters={"company": company, "is_cancelled": 0, "is_opening": "Yes"},
+			fields=["account", "debit", "credit"],
+			limit=0,
+		):
+			ledger[r.account] += Decimal(str(r.debit)) - Decimal(str(r.credit))
+		for account, debit_currency, debit, credit in rows["ميزان الافتتاح"]:
+			diff = Decimal(debit) - Decimal(credit) - ledger.pop(account, Decimal(0))
+			if diff:
+				totals.append(["فرق الافتتاح عن الدفتر المتاح", debit_currency, account, str(diff)])
+		for account, value in ledger.items():
+			if value:
+				totals.append(["حساب إضافي في دفتر الافتتاح", doc.default_currency, account, str(value)])
+	return rows, issues, totals
+
+
+@frappe.whitelist(methods=["POST"])
+def review_batch(company: str, sheets: dict):
+	rows, issues, totals = _batch(company, sheets)
+	return dict(count=sum(map(len, rows.values())), errors=len(issues), issues=issues[:100], totals=totals)
+
+
+@frappe.whitelist(methods=["POST"])
+def import_masters(company: str, sheets: dict, groups: dict):
+	import json
+
+	frappe.only_for("System Manager")
+	for label in sorted(sheets):
+		if label in MASTERS:
+			frappe.db.get_value("DocType", MASTERS[label][0], "name", for_update=True)
+	rows, issues, _totals = _batch(company, sheets)
+	if issues or not set(rows) <= set(MASTERS) or sum(map(len, rows.values())) > 200:
+		frappe.throw(_("راجع الأخطاء واختر حتى ٢٠٠ سجل من العملاء والموردين والأصناف فقط."))
+	records = []
+	for label, data in rows.items():
+		dt, field = MASTERS[label]
+		for code, name, value in data:
+			doc = frappe.new_doc(dt)
+			doc.set(field, name)
+			if dt == "Item":
+				doc.update(dict(item_code=code, stock_uom=value, item_group=groups.get("item_group")))
+			elif dt == "Customer":
+				doc.update(
+					dict(
+						customer_group=groups.get("customer_group"),
+						territory=groups.get("territory"),
+						mobile_no=value,
+						customer_type="Company",
+					)
+				)
+			else:
+				doc.update(
+					dict(
+						supplier_group=groups.get("supplier_group"), mobile_no=value, supplier_type="Company"
+					)
+				)
+			doc.insert()
+			records.append([dt, code, doc.name, str(doc.modified)])
+	batch = frappe.get_doc(
+		dict(doctype="Opening Master Batch", company=company, records=json.dumps(records, ensure_ascii=False))
+	).insert(ignore_permissions=True)
+	return {"batch": batch.name, "mapping": [r[:3] for r in records]}
+
+
+@frappe.whitelist(methods=["POST"])
+def undo_masters(company: str, batch: str):
+	import json
+
+	frappe.only_for("System Manager")
+	frappe.get_doc("Company", company).check_permission("read")
+	log = frappe.get_doc("Opening Master Batch", batch, for_update=True)
+	log.check_permission("read")
+	if log.company != company or log.reverted:
+		frappe.throw(_("راجع الشركة والدفعة."))
+	for dt, _code, name, modified in reversed(json.loads(log.records)):
+		if (
+			dt not in {v[0] for v in MASTERS.values()}
+			or str(frappe.db.get_value(dt, name, "modified", for_update=True)) != modified
+		):
+			frappe.throw(_("تغيّر سجل بعد الاستيراد. أوقف التراجع."))
+		frappe.delete_doc(dt, name)
+	log.db_set("reverted", 1)
+	return batch

@@ -1,0 +1,98 @@
+{
+ "doctype": "DocType",
+ "name": "Local Work Device",
+ "module": "Accounts",
+ "autoname": "field:profile_id",
+ "track_changes": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "profile_id",
+  "user",
+  "company",
+  "revoked",
+  "last_seen",
+  "pending",
+  "review",
+  "version"
+ ],
+ "fields": [
+  {
+   "fieldname": "profile_id",
+   "label": "معرف الجهاز",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "in_list_view": 0,
+   "read_only": 1
+  },
+  {
+   "fieldname": "user",
+   "label": "المستخدم",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "company",
+   "label": "الشركة",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1,
+   "options": "Company"
+  },
+  {
+   "fieldname": "revoked",
+   "label": "إيقاف",
+   "fieldtype": "Check",
+   "reqd": 0,
+   "in_list_view": 1,
+   "read_only": 0
+  },
+  {
+   "fieldname": "last_seen",
+   "label": "آخر اتصال",
+   "fieldtype": "Datetime",
+   "reqd": 0,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "pending",
+   "label": "بانتظار المزامنة",
+   "fieldtype": "Int",
+   "reqd": 0,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "review",
+   "label": "للمراجعة",
+   "fieldtype": "Int",
+   "reqd": 0,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "version",
+   "label": "الإصدار",
+   "fieldtype": "Int",
+   "reqd": 0,
+   "in_list_view": 0,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 0,
+   "delete": 0,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

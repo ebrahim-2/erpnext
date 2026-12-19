@@ -239,7 +239,9 @@ def create_draft(name: str, modified: str, account: str, kind: str, expense: str
 
 
 @frappe.whitelist()
-def reconcile_network(company: str, network: str, from_date: str, to_date: str):
+def reconcile_network(
+	company: str, network: str, from_date: str, to_date: str, statement: str = "", balances: str = ""
+):
 	"""Compare network activity with readable, submitted payment and expense vouchers."""
 	from collections import defaultdict
 	from decimal import Decimal
@@ -321,7 +323,13 @@ def reconcile_network(company: str, network: str, from_date: str, to_date: str):
 				totals[row.fee_currency]["fees_posted"] += Decimal(str(row.fee))
 			else:
 				review(_("لا يظهر قيد عمولة معتمد"))
+	from erpnext.accounts.pilot_review import compare_statement
+
+	if balances and not statement:
+		frappe.throw(_("أرفق كشف الشبكة لمطابقة الأرصدة."))
+
 	return {
+		"comparison": compare_statement(rows, statement, balances or "") if statement else None,
 		"rows": [
 			{
 				"currency": code,

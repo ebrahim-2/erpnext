@@ -560,7 +560,34 @@ export function setupInventory({
 	reason.setAttribute("list", "inventoryReasons");
 	const reasons = add(form, "datalist");
 	reasons.id = "inventoryReasons";
-	for (const text of ["تالف", "منتهي الصلاحية", "استخدام داخلي"]) reasons.append(new Option(text, text));
+	for (const text of ["تالف", "منتهي الصلاحية", "استخدام داخلي", "عينات مجانية", "كمية ترويجية مجانية"])
+		reasons.append(new Option(text, text));
+	const promo = add(form, "details");
+	add(promo, "summary", "حساب كمية ترويجية مجانية");
+	const inputs = ["الكمية المباعة", "لكل كمية", "الكمية المجانية"].map((label, i) => {
+		const input = field(promo, label, "promo" + i);
+		input.required = false;
+		input.inputMode = "numeric";
+		return input;
+	});
+	const calculate = add(promo, "button", "حساب كمية الصرف");
+	calculate.type = "button";
+	calculate.onclick = () => {
+		const numbers = inputs.map((input) => number(input.value));
+		if (!numbers.every((n) => /^[1-9]\d{0,8}$/.test(n))) {
+			error.textContent = "أدخل أعدادًا صحيحة موجبة.";
+			return;
+		}
+		const [sold, each, free] = numbers.map(BigInt);
+		const amount = (sold / each) * free;
+		if (!amount || amount > 999999999n) {
+			error.textContent = "راجع كمية العرض.";
+			return;
+		}
+		qty.value = String(amount);
+		reason.value = "كمية ترويجية مجانية · " + free + " لكل " + each + " · المباع " + sold;
+		qty.dispatchEvent(new Event("input", { bubbles: true }));
+	};
 	const warning = add(form, "p");
 	const review = add(form, "button", "مراجعة الحركة");
 	review.className = "primary";
@@ -706,6 +733,7 @@ export function setupInventory({
 		if (rate.readOnly) rate.value = selected.standard_rate;
 		show(reason, mode && !batch);
 		reason.required = mode === "issue";
+		promo.hidden = !reason.required;
 		reason.placeholder = reason.required ? "سبب الصرف، مثل تالف أو منتهي الصلاحية" : "اختياري";
 		conversion.textContent = warning.textContent = "";
 		if (!mode || batch) return;
