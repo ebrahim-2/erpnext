@@ -1008,6 +1008,7 @@ def filter_items_with_no_transactions(
 				"project",
 				"stock_uom",
 				"company",
+				"currency",
 				"val_rate",
 			]:
 				continue

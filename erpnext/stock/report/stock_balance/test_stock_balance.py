@@ -6,7 +6,11 @@ from frappe.utils import today
 
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from erpnext.stock.report.stock_balance.stock_balance import execute, get_stock_ageing_data
+from erpnext.stock.report.stock_balance.stock_balance import (
+	execute,
+	filter_items_with_no_transactions,
+	get_stock_ageing_data,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -16,6 +20,16 @@ def stock_balance(filters):
 
 
 class TestStockBalance(ERPNextTestSuite):
+	def test_balance_retains_currency_code(self):
+		rows = {
+			"active": {"currency": "YRN", "bal_qty": 2.05555},
+			"empty": {"currency": "YER", "bal_qty": 0},
+		}
+		self.assertEqual(
+			filter_items_with_no_transactions(rows, 2),
+			{"active": {"currency": "YRN", "bal_qty": 2.06}},
+		)
+
 	# ----------- utils
 
 	# `_Test Item` is a committed bootstrap item that starts at zero stock in `Stores - _TC`,
