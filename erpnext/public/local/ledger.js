@@ -312,7 +312,12 @@ export function validate(body, precision = 6) {
 			"راجع إجمالي الفاتورة."
 		);
 		tradeAmount(body, precision);
-		for (const r of body.lines)
+		for (const r of body.lines) {
+			if (Object.hasOwn(r, "pack_unit") || Object.hasOwn(r, "pack_factor"))
+				check(
+					text(r.pack_unit) && r.pack_unit !== r.unit && positive(r.pack_factor),
+					"راجع وحدة العبوة ومعامل التحويل."
+				);
 			check(
 				text(r.unit) &&
 					text(r.code) &&
@@ -320,6 +325,7 @@ export function validate(body, precision = 6) {
 					typeof r.qty === "string" &&
 					converted(product(r.qty, r.rate, precision), body.fx, precision) > 0n
 			);
+		}
 	}
 	const rows = entries(body, precision);
 	check(

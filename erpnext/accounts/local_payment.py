@@ -218,7 +218,7 @@ def post(
 		amount,
 		outstanding,
 	]
-	key, digest, previous = local_sales._check_receipt(actor, operation, PAYMENT, payload)
+	key, digest, previous = local_sales._check_receipt(actor, operation, PAYMENT, payload, company=company)
 	if previous:
 		return previous
 	day = _day(date)
@@ -271,7 +271,7 @@ def post(
 def reverse(actor: str, operation: str, company: str, date: str, original: str):
 	org = _authorize(actor, company, ("cancel",))
 	key, digest, previous = local_sales._check_receipt(
-		actor, operation, PAYMENT, ["supplier.reverse", company, date, original]
+		actor, operation, PAYMENT, ["supplier.reverse", company, date, original], company=company
 	)
 	if previous:
 		return previous

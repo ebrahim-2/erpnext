@@ -353,6 +353,7 @@ function reviewFiles(company) {
 	if (!company) return frappe.msgprint("اختر الشركة أولًا.");
 	const path = "erpnext.accounts.page.adviser_review.opening_review.";
 	const admin = frappe.user.has_role("System Manager");
+	let revision = 0;
 	const fields = [
 		{
 			fieldname: "files",
@@ -375,6 +376,7 @@ function reviewFiles(company) {
 		fields,
 		primary_action_label: "مطابقة الملفات",
 		async primary_action() {
+			const request = ++revision;
 			const out = dialog.fields_dict.results.$wrapper.empty();
 			const files = Array.from(dialog.fields_dict.files.$wrapper.find("input")[0].files);
 			if (!files.length || files.length > 12) return frappe.msgprint("اختر من ملف واحد إلى ١٢ ملفًا.");
@@ -383,8 +385,10 @@ function reviewFiles(company) {
 				const key = file.name.replace(/\.csv$/i, "");
 				if (file.size > 2000000 || key in sheets) return frappe.msgprint("راجع حجم الملف واسمه.");
 				sheets[key] = await file.text();
+				if (request !== revision) return;
 			}
 			const data = await frappe.xcall(path + "review_batch", { company, sheets });
+			if (request !== revision) return;
 			const line = (text) => $("<p>").text(text).appendTo(out);
 			line("السجلات " + data.count + " · الأخطاء " + data.errors);
 			for (const row of [...data.issues, ...data.totals]) line(row.join(" · "));
@@ -399,6 +403,7 @@ function reviewFiles(company) {
 								data.count +
 								" سجلًا أساسيًا مشتركًا بين الشركات؟ يُسجّل العملاء والموردون كشركات. احتفظ بربط الرموز الجديدة.",
 							async () => {
+								if (request !== revision) return;
 								const result = await frappe.xcall(path + "import_masters", {
 									company,
 									sheets,
@@ -413,8 +418,9 @@ function reviewFiles(company) {
 			} else line("استخدم قوالب الاستيراد الأصلية للبيانات المالية ثم أعد المطابقة.");
 		},
 	});
-	dialog.fields_dict.files.$wrapper
-		.find("input")
-		.on("change", () => dialog.fields_dict.results.$wrapper.empty());
+	dialog.fields_dict.files.$wrapper.find("input").on("change", () => {
+		revision++;
+		dialog.fields_dict.results.$wrapper.empty();
+	});
 	dialog.show();
 }

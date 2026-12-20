@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import frappe
 from frappe import _
-from frappe.utils import getdate
+from frappe.utils import add_days, getdate
 
 from erpnext.accounts.doctype.remittance_record.remittance_record import CLOSED, _normalized
 from erpnext.accounts.local_balances import _can_read
@@ -23,11 +23,26 @@ def manager(company):
 
 def compare_statement(rows, text, balances=""):
 	"""The network file lists incoming receipts and outgoing principal, fees separately."""
-	if len(text.encode()) > 2000000:
-		frappe.throw(_("حجم الكشف أكبر من مليوني بايت."))
+	if len(text.encode()) > 2000000 or len(balances.encode()) > 16000:
+		frappe.throw(_("راجع حجم الكشف وقائمة الأرصدة."))
+	try:
+		return _compare_statement(rows, text, balances)
+	except csv.Error:
+		frappe.throw(_("تعذّرت قراءة الكشف. راجع الفواصل وعلامات الاقتباس في ملف CSV."))
+
+
+def _compare_statement(rows, text, balances):
 	expected = {}
+	totals = defaultdict(lambda: defaultdict(Decimal))
+	issues = []
 	for row in rows:
-		if row.status in CLOSED or (row.direction == "واردة" and row.status != "تم الاستلام"):
+		if row.status in CLOSED:
+			continue
+		if row.direction == "واردة" and row.status != "تم الاستلام":
+			# The company can incur a separate fee before receiving any principal.
+			if row.fee:
+				totals[row.fee_currency]["internal_fees"] += Decimal(str(row.fee))
+				issues.append([row.reference_no, "راجع عمولة الحوالة الواردة بانتظار الاستلام"])
 			continue
 		incoming = row.direction == "واردة"
 		expected[_normalized(row.reference_no)] = (
@@ -41,8 +56,6 @@ def compare_statement(rows, text, balances=""):
 	header = "رقم الحوالة,النوع,العملة,المبلغ,عملة العمولة,العمولة".split(",")
 	if next(reader, None) != header:
 		frappe.throw(_("استخدم نموذج كشف الشبكة."))
-	totals = defaultdict(lambda: defaultdict(Decimal))
-	issues = []
 	seen = set()
 
 	def add(source, record):
@@ -122,16 +135,37 @@ def compare_statement(rows, text, balances=""):
 	}
 
 
-def quote_for(rates, center, source, target, day, buy):
-	for rate in rates:
-		if rate.cost_center != center or getdate(rate.date) > getdate(day):
+def _latest_rates(rates, day):
+	"""Use the same inclusive stale cutoff as the branch calculator and the offline snapshot."""
+	settings = frappe.get_cached_doc("Accounts Settings")
+	day = getdate(day)
+	cutoff = None if settings.allow_stale else add_days(day, -settings.stale_days)
+	latest = {}
+	for row in rates:
+		date = getdate(row.date)
+		if date > day or (cutoff and date <= cutoff):
 			continue
-		if (rate.from_currency, rate.to_currency) == (source, target):
-			return Decimal(str(rate.buying_rate if buy else rate.selling_rate))
-		if (rate.from_currency, rate.to_currency) == (target, source):
-			value = Decimal(str(rate.selling_rate if buy else rate.buying_rate))
-			return 1 / value if value else None
-	return None
+		key = (row.cost_center, *sorted((row.from_currency, row.to_currency)))
+		if key not in latest or date > getdate(latest[key].date):
+			latest[key] = row
+	return latest
+
+
+def _quote(latest, center, source, target, buy):
+	rate = latest.get((center, *sorted((source, target))))
+	if not rate:
+		return None
+	inverse = rate.from_currency != source
+	# Reversing the pair also exchanges the buying and selling sides.
+	use_buying_rate = not buy if inverse else buy
+	value = Decimal(str((rate.buying_rate if use_buying_rate else rate.selling_rate) or 0))
+	if not value.is_finite() or value <= 0:
+		return None
+	return 1 / value if inverse else value
+
+
+def quote_for(rates, center, source, target, day, buy):
+	return _quote(_latest_rates(rates, day), center, source, target, buy)
 
 
 @frappe.whitelist()
@@ -153,7 +187,7 @@ def daily(company: str, posting_date: str):
 		["date", "cost_center", "from_currency", "to_currency", "buying_rate", "selling_rate"],
 		{"date": ["<=", day], "docstatus": 1},
 	)
-	rates.sort(key=lambda r: getdate(r.date), reverse=True)
+	latest = _latest_rates(rates, day)
 	filters = {"posting_date": day, "docstatus": 1}
 	ledger = defaultdict(Decimal)
 	fx = defaultdict(Decimal)
@@ -190,16 +224,15 @@ def daily(company: str, posting_date: str):
 			if inv.grand_total and (dt, inv.name) not in ledger:
 				issues.append([inv.name, "لا يظهر قيد دفتر الأستاذ"])
 			if inv.currency != doc.default_currency and not inv.is_return:
-				rate = quote_for(
-					rates,
+				rate = _quote(
+					latest,
 					inv.cost_center or doc.cost_center,
 					inv.currency,
 					doc.default_currency,
-					day,
 					dt == "Sales Invoice",
 				)
 				if rate is None:
-					issues.append([inv.name, "لا يوجد سعر فرع مرجعي متاح"])
+					issues.append([inv.name, "لا يوجد سعر فرع صالح ومتاح في تاريخ الفاتورة"])
 				elif abs(rate - Decimal(str(inv.conversion_rate))) > Decimal("0.000000001"):
 					issues.append([inv.name, f"سعر الفاتورة {inv.conversion_rate} · سعر الفرع {rate:.9f}"])
 	for closing in rows("Cashbox Close", ["name", "difference", "currency"], filters):

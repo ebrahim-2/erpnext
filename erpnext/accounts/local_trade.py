@@ -24,6 +24,8 @@ from erpnext.accounts.utils import is_immutable_ledger_enabled
 from erpnext.selling import local_sales
 
 INVOICES = {"sale": "Sales Invoice", "purchase": "Purchase Invoice"}
+LINE_FIELDS = {"code", "unit", "qty", "rate", "account"}
+PACK_FIELDS = LINE_FIELDS | {"pack_unit", "pack_factor"}
 
 
 def _authorize(actor, company, kind, date):
@@ -51,6 +53,46 @@ def _positive(value, quantity=False):
 	return Decimal(value)
 
 
+def _validate_packs(lines):
+	"""Check the conversion reviewed offline, without converting stock quantities a second time."""
+	from erpnext.stock.local_inventory import _units
+
+	packed = [line for line in lines if "pack_unit" in line]
+	if not packed:
+		return
+	names = {line["pack_unit"] for line in packed}
+	whole = _units(names | {line["unit"] for line in packed})
+	# Item read access was checked in bulk above. Lock only the relevant child
+	# rows so an Item edit cannot change the conversion during posting.
+	factors = {}
+	for code, unit, factor in frappe.db.get_values(
+		"UOM Conversion Detail",
+		{
+			"parenttype": "Item",
+			"parentfield": "uoms",
+			"parent": ["in", list({line["code"] for line in packed})],
+			"uom": ["in", list(names)],
+		},
+		["parent", "uom", "conversion_factor"],
+		order_by="name",
+		for_update=True,
+	):
+		factors[code, unit] = Decimal(str(factor or 0))
+	for line in packed:
+		stock_unit, pack = line["unit"], line["pack_unit"]
+		factor = _positive(line["pack_factor"])
+		quantity = Decimal(line["qty"])
+		if (
+			pack == stock_unit
+			or pack not in whole
+			or stock_unit not in whole
+			or factors.get((line["code"], pack)) != factor
+			or (whole[pack] and quantity % factor)
+			or (whole[stock_unit] and quantity % 1)
+		):
+			frappe.throw(_("راجع وحدة العبوة ومعامل التحويل والكمية. حدّث بيانات الأصناف قبل المزامنة."))
+
+
 def _validate_lines(lines, company, sale, total, *, update_stock=False, adjustment=None):
 	if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
 		frappe.throw(_("Invalid items"))
@@ -58,7 +100,7 @@ def _validate_lines(lines, company, sale, total, *, update_stock=False, adjustme
 	for row in lines:
 		if (
 			not isinstance(row, dict)
-			or set(row) != {"code", "unit", "qty", "rate", "account"}
+			or set(row) not in (LINE_FIELDS, PACK_FIELDS)
 			or not all(isinstance(value, str) and value for value in row.values())
 		):
 			frappe.throw(_("Invalid items"))
@@ -95,6 +137,7 @@ def _validate_lines(lines, company, sale, total, *, update_stock=False, adjustme
 	units = {item.name: item.stock_uom for item in items}
 	if units.keys() != codes or {a.name for a in available} != accounts:
 		raise frappe.PermissionError
+	_validate_packs(lines)
 	profit_accounts = {a.name for a in available if a.root_type == ("Income" if sale else "Expense")}
 	stock = set()
 	if not sale and erpnext.is_perpetual_inventory_enabled(company.name):
@@ -292,9 +335,9 @@ def post(
 		payload.extend(["adjustment", adjustment])
 	if cash is not None:
 		payload.extend(["cash", cash])
-	key, digest, previous = local_sales._check_receipt(actor, operation, doctype, payload)
+	key, digest, previous = local_sales._check_receipt(actor, operation, doctype, payload, company=company)
 	if previous:
-		return local_pos.replay(previous, cash)
+		return local_pos.replay(previous, cash, company)
 	if cash is not None:
 		if kind != "sale" or fx:
 			local_pos.invalid()
@@ -398,7 +441,7 @@ def reverse(actor: str, operation: str, company: str, date: str, original: str, 
 	_authorize(actor, company, kind, date)
 	doctype = INVOICES[kind]
 	key, digest, previous = local_sales._check_receipt(
-		actor, operation, doctype, ["trade.reverse", company, date, original, kind]
+		actor, operation, doctype, ["trade.reverse", company, date, original, kind], company=company
 	)
 	if previous:
 		return previous

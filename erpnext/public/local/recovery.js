@@ -16,6 +16,9 @@ const key = (field) => field.name || field.id || field.getAttribute("list") || f
 export function capture(form) {
 	return controls(form).map((field) => ({
 		name: key(field),
+		...(field.dataset?.pack
+			? { pack: { unit: field.dataset.pack, factor: field.dataset.packFactor } }
+			: {}),
 		value: field.type === "checkbox" ? field.checked : field.value,
 	}));
 }
@@ -52,6 +55,7 @@ export function refill(form, fields, addRow, translate = (s) => s) {
 		}
 		field.dispatchEvent(new Event("input", { bubbles: true }));
 		field.dispatchEvent(new Event("change"));
+		if (saved.pack && field.setPack) field.setPack(saved.pack);
 	}
 	return !missing;
 }

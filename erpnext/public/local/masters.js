@@ -102,6 +102,7 @@ export function masterDirectory({ data, queue }) {
 		else suppliers.push({ ...record, supplier_name: b.title });
 	}
 	const edits = new Map();
+	const prices = new Map();
 	for (const { body: b, review, resolved, included, blocked } of queue) {
 		if (b.task !== "operation" || review || resolved || included || blocked) continue;
 		const field = { customerEdit: "customer_name", supplierEdit: "supplier_name", itemEdit: "item_name" }[
@@ -110,20 +111,35 @@ export function masterDirectory({ data, queue }) {
 		if (field) edits.set(field + b.target, b.value);
 		if (b.mode === "priceEdit") {
 			const r = data.operations?.priceEdit?.find((p) => p.name === b.target);
-			if (r) edits.set("price" + r.item + "|" + r.unit, b.value);
+			if (!r) continue;
+			if (!prices.has(r.item)) prices.set(r.item, new Map());
+			prices.get(r.item).set(r.name, { unit: r.unit, value: b.value });
 		}
 	}
 	const merge = (local, remote = [], field) => {
-		if (edits.size)
+		const selling = field === "item_name" && remote === data.items;
+		if (edits.size || (selling && prices.size))
 			remote = remote.map((r) => {
-				const name = edits.get(field + r.name),
-					price =
-						field === "item_name" &&
-						remote === data.items &&
-						edits.get("price" + r.name + "|" + r.stock_uom);
-				return name || price
-					? { ...r, ...(name ? { [field]: name } : {}), ...(price ? { reference: price } : {}) }
-					: r;
+				const name = edits.get(field + r.name);
+				const pending = selling && prices.get(r.name);
+				if (!name && !pending) return r;
+				const row = { ...r };
+				if (name) row[field] = name;
+				if (!pending) return row;
+				if (r.prices?.length) {
+					// Match the precise Item Price row, preserving other lists and customer prices.
+					row.prices = r.prices.map((p) => {
+						const edit = pending.get(p.name);
+						if (!edit || edit.unit !== p.uom) return p;
+						if (p.uom === r.stock_uom && p.default && !p.customer) row.reference = edit.value;
+						return { ...p, rate: edit.value };
+					});
+				} else {
+					// Older snapshots only carried the default stock-unit reference.
+					for (const edit of pending.values())
+						if (edit.unit === r.stock_uom) row.reference = edit.value;
+				}
+				return row;
 			});
 		if (!local.length) return remote;
 		const known = new Set(remote.map((r) => r.name));

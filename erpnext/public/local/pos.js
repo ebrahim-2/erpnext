@@ -142,6 +142,28 @@ export function denominationTotal(text, precision, normalize) {
 	return money(total, precision);
 }
 
+// Invoice quantities and rates are already in the stock unit. The original
+// pack is retained solely to detect changed conversions before posting.
+export function verifyPacks(lines, inventory) {
+	const packed = lines.filter((l) => l.pack_unit);
+	if (!packed.length) return;
+	const items = new Map((inventory?.items || []).map((i) => [i.name, i]));
+	for (const line of packed) {
+		const item = items.get(line.code);
+		const pack = item?.units.find((u) => u.unit === line.pack_unit);
+		const base = item?.units.find((u) => u.unit === line.unit);
+		check(
+			pack &&
+				base &&
+				item.stock_uom === line.unit &&
+				units(pack.factor) === units(line.pack_factor) &&
+				(!pack.whole || units(line.qty) % units(pack.factor) === 0n) &&
+				(!base.whole || units(line.qty) % 1000000n === 0n),
+			"راجع وحدة العبوة ومعامل التحويل والكمية. أعد اختيار الصنف."
+		);
+	}
+}
+
 export function scanItem(scan, rows, items, catalog, append, number) {
 	scan.required = false;
 	attachScanner(scan);
@@ -204,10 +226,7 @@ export function scanItem(scan, rows, items, catalog, append, number) {
 			item.value = matches[0].name;
 			item.closest("fieldset").querySelector("[name=qty]").value = increment;
 			item.dispatchEvent(new Event("change", { bubbles: true }));
-			if (pack && pack.unit !== record.stock_uom) {
-				item.dataset.pack = pack.unit;
-				item.closest("fieldset").prices?.(true);
-			}
+			if (pack && pack.unit !== record.stock_uom) item.setPack(pack);
 		}
 		scan.value = "";
 		scan.dispatchEvent(new Event("input", { bubbles: true }));

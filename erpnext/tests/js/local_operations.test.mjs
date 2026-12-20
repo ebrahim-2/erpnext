@@ -12,6 +12,7 @@ import {
   units,
 } from "../../public/local/ledger.js";
 import { masterDirectory } from "../../public/local/masters.js";
+import { priceOptions } from "../../public/local/pos.js";
 
 const data = {
   currency: "YER",
@@ -112,4 +113,50 @@ test("Pending edits affect only the local catalog until accepted", () => {
   state.queue[0].review = true;
   assert.equal(masterDirectory(state).items[0].reference, "20");
   assert.equal(items[0].reference, "20");
+});
+
+test("pending pack and stock prices apply to their exact list entries only", () => {
+  const common = { start: "2026-01-01", default: true };
+  const item = {
+    name: "A",
+    stock_uom: "Nos",
+    reference: "25",
+    prices: [
+      { ...common, name: "unit", uom: "Nos", rate: "25" },
+      { ...common, name: "pack", uom: "Box", rate: "216" },
+      { ...common, name: "buyer", uom: "Box", customer: "M", rate: "180" },
+      { ...common, name: "other", uom: "Box", default: false, rate: "240" },
+    ],
+  };
+  const edit = (target, value) => ({
+    body: { task: "operation", mode: "priceEdit", target, value },
+  });
+  const state = {
+    data: {
+      items: [item],
+      books: { buy_items: [item] },
+      operations: {
+        priceEdit: [
+          { name: "pack", item: "A", unit: "Box" },
+          { name: "unit", item: "A", unit: "Nos" },
+        ],
+      },
+    },
+    queue: [edit("pack", "192")],
+  };
+  const current = () => masterDirectory(state).items[0];
+  const rates = (uom) =>
+    priceOptions(current(), "M", "2026-01-05", uom).map((p) => p.rate);
+  assert.deepEqual(rates("Box"), ["180", "192", "240"]);
+  assert.equal(current().reference, "25");
+  state.queue.push(edit("unit", "23"));
+  assert.deepEqual(rates("Nos"), ["23"]);
+  assert.equal(current().reference, "23");
+  assert.deepEqual(rates("Box"), ["180", "192", "240"]);
+  assert.equal(item.prices[1].rate, "216");
+  assert.equal(masterDirectory(state).buy_items[0], item);
+  state.queue[0].blocked = true;
+  assert.deepEqual(rates("Box"), ["180", "216", "240"]);
+  state.queue[1].included = true;
+  assert.equal(current(), item);
 });

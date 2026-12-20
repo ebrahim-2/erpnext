@@ -146,3 +146,44 @@ class TestRemittanceRecord(ERPNextTestSuite):
 		self.assertEqual(doc.payment_type, "Pay")
 		self.assertEqual(doc.paid_amount, 100)
 		self.assertEqual(doc.docstatus, 0)
+
+	def test_reconcile_rechecks_final_payment_and_fee(self):
+		from erpnext.accounts.doctype.remittance_record.remittance_record import reconcile_network
+
+		self.load_test_records("Sales Invoice")
+		self.load_test_records("Journal Entry")
+		for changed in (False, True):
+			rec = frappe.get_doc(
+				self.values
+				| dict(
+					network=frappe.generate_hash(),
+					customer="_Test Customer",
+					status="تم الاستلام",
+					received_amount=90,
+					received_currency="INR",
+					fee=5,
+					fee_currency="INR",
+				)
+			).insert()
+			payment_name = create_draft(rec.name, str(rec.modified), "Cash - _TC", "payment")
+			rec.reload()
+			fee_name = create_draft(
+				rec.name, str(rec.modified), "Cash - _TC", "fee", "Cost of Goods Sold - _TC"
+			)
+			payment = frappe.get_doc("Payment Entry", payment_name)
+			fee = frappe.get_doc("Journal Entry", fee_name)
+			if changed:
+				payment.paid_amount = payment.received_amount = 95
+				fee.accounts[0].debit_in_account_currency = fee.accounts[1].credit_in_account_currency = 7
+			payment.submit()
+			fee.submit()
+			result = reconcile_network(rec.company, rec.network, today(), today())
+			self.assertEqual(len(result["issues"]), 2 if changed else 0)
+			totals = result["rows"][0]
+			self.assertEqual(float(totals["received_posted"]), 0 if changed else 90)
+			self.assertEqual(float(totals["fees_posted"]), 0 if changed else 5)
+
+	def test_rejected_reason_cannot_be_erased(self):
+		doc = frappe.get_doc(self.values | dict(status="مرفوضة", close_reason="خطأ في الاسم")).insert()
+		doc.close_reason = " "
+		self.assertRaises(frappe.ValidationError, doc.save)

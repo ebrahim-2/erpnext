@@ -90,7 +90,7 @@ export async function restorePending(vault, file, passphrase) {
 	if (!Array.isArray(pending) || !pending.length || !pending.every(valid)) throw new Error("schema");
 	let added = 0;
 	await vault.commit(({ data, queue }) => {
-		const existing = new Map(queue.map(({ body }) => [body.operation, body]));
+		const existing = new Map(queue.map((row) => [row.body.operation, row]));
 		for (const body of pending) {
 			if (body.actor !== data.user || body.company !== data.company) throw new Error("identity");
 			if (
@@ -104,7 +104,11 @@ export async function restorePending(vault, file, passphrase) {
 			resolveBatchRefs({ data, queue }, body);
 			const known = existing.get(body.operation);
 			if (known) {
-				if (JSON.stringify(known) !== JSON.stringify(body)) throw new Error("conflict");
+				// Successful uploads discard the image. Never reattach or resend it when an
+				// older backup also contains other vouchers that still need recovery.
+				if (known.invoice && known.body.mode === "photo" && !Object.hasOwn(known.body, "image"))
+					delete body.image;
+				if (JSON.stringify(known.body) !== JSON.stringify(body)) throw new Error("conflict");
 				continue;
 			}
 			if (body.kind) {
@@ -115,12 +119,13 @@ export async function restorePending(vault, file, passphrase) {
 					throw new Error("identity");
 				validate(body, data.books.precision);
 			}
-			queue.push({ body, review: true, ...(body.workflow ? { hold: true } : {}) });
-			existing.set(body.operation, body);
+			const row = { body, review: true, ...(body.workflow ? { hold: true } : {}) };
+			queue.push(row);
+			existing.set(body.operation, row);
 			added++;
 		}
 		setDependencies(queue);
-	});
+	}, true);
 	return added;
 }
 

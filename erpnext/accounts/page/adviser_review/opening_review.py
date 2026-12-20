@@ -1,5 +1,5 @@
 # License: GNU General Public License v3. See license.txt
-"""Read-only checks on staging sheets before an adviser uses native imports."""
+"""Validate opening files and manage reversible imports of master records."""
 
 import csv
 import io
@@ -37,7 +37,11 @@ def _clean(value):
 	return normalize("NFKC", value).translate(DIGITS).strip()
 
 
-def _parse(sheet, text, currencies, base):
+def _key(value):
+	return " ".join(_clean(value).casefold().split())
+
+
+def _parse(sheet, text, currencies, base, *, parsed=None):
 	header, key_size, numbers = SHEETS[sheet]
 	fields = header.split(",")
 	reader = csv.reader(io.StringIO(text.lstrip("\ufeff")), strict=True)
@@ -53,14 +57,17 @@ def _parse(sheet, text, currencies, base):
 		count += 1
 		if count > 10000:
 			frappe.throw(_("قسّم الملف إلى ملفات لا تتجاوز ١٠٠٠٠ سجل."))
+		cleaned = [_clean(v) for v in values]
+		if parsed is not None:
+			parsed.append((line, cleaned))
 		if len(values) != len(fields):
 			issues.append([line, "عدد الحقول غير صحيح"])
 			continue
-		row = {k: _clean(v) for k, v in zip(fields, values, strict=True)}
+		row = dict(zip(fields, cleaned, strict=True))
 		if any((not v and k != "الهاتف") or v.startswith(("=", "@")) for k, v in row.items()):
 			issues.append([line, "بيانات ناقصة أو صيغة غير مقبولة"])
 			continue
-		key = tuple(" ".join(row[k].casefold().split()) for k in fields[:key_size])
+		key = tuple(_key(row[k]) for k in fields[:key_size])
 		if key in seen:
 			issues.append([line, f"مكرر مع السطر {seen[key]}"])
 			continue
@@ -95,7 +102,7 @@ def _parse(sheet, text, currencies, base):
 	return {
 		"count": count,
 		"errors": len(issues),
-		"issues": issues[:100],
+		"issues": issues if parsed is not None else issues[:100],
 		"totals": [
 			[code, label, format(n, "f")] for code, values in totals.items() for label, n in values.items()
 		],
@@ -134,25 +141,36 @@ def _batch(company, sheets):
 
 	doc = manager(company)
 	if (
-		not sheets
+		doc.is_group
+		or not sheets
 		or not set(sheets) <= set(SHEETS)
+		or any(not isinstance(t, str) or len(t.encode()) > 2000000 for t in sheets.values())
 		or sum(len(t.encode()) for t in sheets.values()) > 8000000
 	):
-		frappe.throw(_("استخدم أسماء النماذج الأصلية وحجمًا إجماليًا حتى ثمانية ملايين بايت."))
+		frappe.throw(
+			_("اختر شركة وملفات بأسماء النماذج الأصلية. الحد مليونا بايت للملف وثمانية ملايين للمجموعة.")
+		)
+	currencies = frappe.get_list("Currency", filters={"enabled": 1}, pluck="name", limit=0)
 	rows = {}
+	line_numbers = {}
 	issues = []
 	totals = []
 	for label, text in sheets.items():
-		result = preview(company, label, text)
+		parsed = []
+		try:
+			result = _parse(label, text, currencies, doc.default_currency, parsed=parsed)
+		except csv.Error:
+			frappe.throw(_("تعذّرت قراءة الملف. احفظه بصيغة CSV بترميز UTF-8."))
 		issues.extend([label, n, msg] for n, msg in result["issues"])
 		totals.extend([label, *t] for t in result["totals"])
-		rows[label] = [
-			[_clean(v) for v in row]
-			for row in list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))[1:]
-			if any(v.strip() for v in row)
-		]
+		rows[label] = [row for _, row in parsed]
+		line_numbers[label] = [number for number, _ in parsed]
 	if issues:
 		return rows, issues, totals
+
+	def numbered(label):
+		return zip(line_numbers.get(label, []), rows.get(label, []), strict=True)
+
 	ids = {k: {r[0] for r in rows.get(k, [])} for k in MASTERS}
 	refs = {
 		"العملاء": ["ديون العملاء"],
@@ -177,13 +195,14 @@ def _batch(company, sheets):
 			fields=["name", field],
 			limit=0,
 		)
-		live = {r.name for r in existing}
-		known = {r[field].casefold() for r in existing}
-		for i, row in enumerate(rows.get(label, []), 2):
-			if row[0] in live or (dt != "Item" and row[1].casefold() in known):
+		live = {_key(r.name) for r in existing}
+		known = {_key(r[field] or "") for r in existing}
+		for i, row in numbered(label):
+			if _key(row[0]) in live or (dt != "Item" and _key(row[1]) in known):
 				issues.append([label, i, "الرمز أو الاسم موجود مسبقًا"])
-			known.add(row[1].casefold())
-		for missing in sorted(requested - live - ids[label]):
+			known.add(_key(row[1]))
+		available = live | {_key(code) for code in ids[label]}
+		for missing in sorted(code for code in requested if _key(code) not in available):
 			issues.append([label, 0, "رمز غير موجود أو غير متاح · " + missing])
 	if rows.get("الباركود"):
 		frappe.has_permission("Item", "read", throw=True)
@@ -193,17 +212,17 @@ def _batch(company, sheets):
 				"Item Barcode", filters={"barcode": ["in", [r[0] for r in rows["الباركود"]]]}, pluck="barcode"
 			)
 		)
-		for i, r in enumerate(rows["الباركود"], 2):
+		for i, r in numbered("الباركود"):
 			if r[0] in existing:
 				issues.append(["الباركود", i, "باركود مستخدم"])
 	for side, label in (("بيع", "ديون العملاء"), ("شراء", "مستحقات الموردين")):
-		debts = {(r[0], r[1].upper()) for r in rows.get(label, [])}
-		for i, (kind, party, _number, code, _amount) in enumerate(rows.get("الفواتير المفتوحة", []), 2):
-			if side == kind and (party, code.upper()) in debts:
+		debts = {(_key(r[0]), r[1].upper()) for r in rows.get(label, [])}
+		for i, (kind, party, _number, code, _amount) in numbered("الفواتير المفتوحة"):
+			if side == kind and (_key(party), code.upper()) in debts:
 				issues.append(["الفواتير المفتوحة", i, "راجع تكرار الدين مع " + label])
-	cash = {r[0] for r in rows.get("النقد", [])}
-	for i, row in enumerate(rows.get("البنوك", []), 2):
-		if row[0] in cash:
+	cash = {_key(r[0]) for r in rows.get("النقد", [])}
+	for i, row in numbered("البنوك"):
+		if _key(row[0]) in cash:
 			issues.append(["البنوك", i, "الحساب مكرر في النقد"])
 	if rows.get("ميزان الافتتاح"):
 		ledger = defaultdict(Decimal)
@@ -282,12 +301,25 @@ def undo_masters(company: str, batch: str):
 	log.check_permission("read")
 	if log.company != company or log.reverted:
 		frappe.throw(_("راجع الشركة والدفعة."))
-	for dt, _code, name, modified in reversed(json.loads(log.records)):
-		if (
-			dt not in {v[0] for v in MASTERS.values()}
-			or str(frappe.db.get_value(dt, name, "modified", for_update=True)) != modified
-		):
+	records = json.loads(log.records)
+	# Validate and lock the full batch before running any individual deletion hooks.
+	grouped = defaultdict(dict)
+	for dt, _code, name, modified in records:
+		if dt not in {v[0] for v in MASTERS.values()}:
+			frappe.throw(_("راجع الشركة والدفعة."))
+		grouped[dt][name] = modified
+	for dt, expected in sorted(grouped.items()):
+		current = frappe.get_query(
+			dt,
+			fields=["name", "modified"],
+			filters={"name": ["in", list(expected)]},
+			ignore_permissions=False,
+			for_update=True,
+			order_by="name",
+		).run(as_dict=True)
+		if {row.name: str(row.modified) for row in current} != expected:
 			frappe.throw(_("تغيّر سجل بعد الاستيراد. أوقف التراجع."))
-		frappe.delete_doc(dt, name)
+	for dt, _code, name, _modified in reversed(records):
+		frappe.delete_doc(dt, name, ignore_missing=False)
 	log.db_set("reverted", 1)
 	return batch

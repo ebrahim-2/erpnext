@@ -248,11 +248,13 @@ def get_books(company: str):
 	# Device money uses integer millionths. Never truncate companies that
 	# configure finer currency precision.
 	supported = 0 <= precision <= 6
-	sales_only = bool(
-		frappe.db.get_value(
-			"Local Operator Policy", dict(company=company, user=frappe.session.user), "sales_only"
-		)
+	policy = frappe.db.get_value(
+		"Local Operator Policy",
+		dict(company=company, user=frappe.session.user),
+		["sales_only", "allow_cancel"],
+		as_dict=True,
 	)
+	sales_only = bool(policy and policy.sales_only)
 	ledger_access = (
 		supported
 		and not sales_only
@@ -315,6 +317,10 @@ def get_books(company: str):
 			start = end = None
 
 	permissions = _rights(bool(start and start <= day and not doc.is_group), allow_requests=True)
+	if policy and not policy.allow_cancel:
+		for key in permissions:
+			if key.startswith("cancel_"):
+				permissions[key] = False
 	visible = {row.name for row in accounts}
 
 	def default(purpose):

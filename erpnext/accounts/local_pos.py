@@ -114,15 +114,19 @@ def verify_paid(source, day):
 		invalid()
 
 
-def _receipt(cash, invoice, operation):
+def _receipt(cash, invoice, operation, company):
 	return local_sales._check_receipt(
-		frappe.session.user, cash["payment"], "Payment Entry", ["cash", operation, invoice, cash]
+		frappe.session.user,
+		cash["payment"],
+		"Payment Entry",
+		["cash", operation, invoice, cash],
+		company=company,
 	)
 
 
-def replay(ack, cash):
+def replay(ack, cash, company):
 	if cash is not None:
-		_, _, previous = _receipt(cash, ack["name"], ack["operation"])
+		_, _, previous = _receipt(cash, ack["name"], ack["operation"], company)
 		if not previous:
 			invalid()
 		ack["payment"] = previous["name"]
@@ -131,7 +135,7 @@ def replay(ack, cash):
 
 def settle(invoice, cash, operation):
 	"""A failed comparison raises before either voucher or receipt can be committed."""
-	key, digest, previous = _receipt(cash, invoice.name, operation)
+	key, digest, previous = _receipt(cash, invoice.name, operation, invoice.company)
 	if previous:
 		invalid()
 	local_sales._reserve(key, digest)

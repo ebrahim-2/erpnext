@@ -17,6 +17,8 @@ const routes = {
 	photo: "file",
 };
 export const operationRoute = (b) => routes[b.mode];
+// A receipt photo references its voucher for upload but never changes the balance.
+export const isReceiptPhoto = (b) => b.task === "operation" && b.mode === "photo";
 const cash = (a) => ["Cash", "Bank"].includes(a.account_type);
 export function operationAllowed(data, m) {
 	if (m === "exchange")

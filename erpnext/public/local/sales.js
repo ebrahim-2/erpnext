@@ -3,32 +3,17 @@ import { operationLabel, operationRoute, evidenceAction } from "./operations.js"
 import { voucherActions } from "./printing.js";
 import { scheduleLabel } from "./debts.js";
 import { approvals, decisionLabel } from "./approval.js";
-import { translatedBatchRef, batchLabel, resolveBatchRefs } from "./tracking.js";
+import { translatedBatchRef, batchLabel } from "./tracking.js";
 import { setupCashCount, cashCountLabel } from "./cash_count.js";
 import { setupReturns } from "./returns.js";
 import { setupInventory, inventoryLabel, stockCatalog } from "./inventory.js";
-import {
-	setupMasters,
-	masterDirectory,
-	masterLabel,
-	masterName,
-	translatedMasterRef,
-	resolveMasterRefs,
-} from "./masters.js";
+import { setupMasters, masterDirectory, masterLabel, masterName, translatedMasterRef } from "./masters.js";
+import { replayPending } from "./replay.js";
 import { setupRecovery } from "./recovery.js";
 import { setupDebts } from "./debts.js";
 import { setupPosting } from "./posting.js";
 import { setupReports } from "./reports.js";
-import {
-	enqueue,
-	request,
-	dependency,
-	setDependencies,
-	updateSnapshot,
-	withCurrency,
-	tradeAmount,
-	money,
-} from "./ledger.js";
+import { enqueue, setDependencies, updateSnapshot, withCurrency, tradeAmount, money } from "./ledger.js";
 let posting, refreshDebts, refreshReports;
 import { setupBackup } from "./backup.js";
 import { setupCollections } from "./collect.js";
@@ -77,8 +62,9 @@ function resetTimer() {
 	inactivity = setTimeout(lock, 15 * 60000);
 }
 async function api(method, data, workflow) {
+	if (locked) throw new Error("locked");
 	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), 20000);
+	const timeout = setTimeout(() => controller.abort(), method === "snapshot" ? 60000 : 20000);
 	try {
 		const headers = profileId ? { "X-ERPNext-Profile": profileId } : {};
 		const options = { headers, cache: "no-store", redirect: "error", signal: controller.signal };
@@ -96,12 +82,17 @@ async function api(method, data, workflow) {
 		const path = method.startsWith("erpnext.") ? method : "erpnext.selling.local_sales." + method;
 		const response = await fetch("/api/method/" + path, options);
 		if (response.headers.get("X-ERPNext-Profile-Revoked") === "1") {
-			await new Promise((resolve, reject) => {
-				const tx = db.transaction("profiles", "readwrite");
-				tx.oncomplete = resolve;
-				tx.onabort = () => reject(tx.error);
-				tx.objectStore("profiles").put(true, ["revoked", profileId]);
-			});
+			// A storage failure must never turn a revocation into a network fallback.
+			try {
+				await new Promise((resolve, reject) => {
+					const tx = db.transaction("profiles", "readwrite");
+					tx.oncomplete = resolve;
+					tx.onabort = () => reject(tx.error);
+					tx.objectStore("profiles").put(true, ["revoked", profileId]);
+				});
+			} catch {
+				notice("تعذّر حفظ إيقاف الملف. تواصل مع المسؤول.");
+			}
 			if (vault) lock();
 			throw new Error("revoked");
 		}
@@ -190,7 +181,7 @@ el("access").onsubmit = async (event) => {
 	if (setup && password !== el("confirm").value) return notice("عبارتا المرور غير متطابقتين.");
 	el("enter").disabled = true;
 	notice();
-	if (setup) navigator.storage.persist?.().catch(() => {});
+	if (setup) navigator.storage?.persist?.().catch(() => {});
 	try {
 		await navigator.locks.request("erpnext-sales:" + id, { ifAvailable: true }, async (token) => {
 			if (!token) return notice("الملف مفتوح في تبويب آخر. أغلقه ثم حاول مجددًا.");
@@ -629,6 +620,7 @@ el("invoice").onsubmit = async (event) => {
 			return notice("اختر الصنف من الدليل وأدخل كمية موجبة.");
 		lines.push({ code: item.name, unit: item.stock_uom, qty });
 	}
+	if (!lines.length) return notice("أضف صنفًا واحدًا على الأقل.");
 	const body = {
 		actor: data.user,
 		company: data.company,
@@ -641,18 +633,21 @@ el("invoice").onsubmit = async (event) => {
 	el("save").disabled = true;
 	try {
 		await vault.commit((s) => enqueue(s, body, "sale"), true);
-		el("invoice").reset();
-		el("lines").replaceChildren();
-		addLine();
-		notice("حُفظت على الجهاز. ستظهر كمسودة في النظام عند المزامنة.");
-		render();
-		tab("history");
-		sync();
 	} catch {
-		notice("لم يتم الحفظ. تحقّق من مساحة التخزين وأعد المحاولة.");
+		if (!locked) notice("لم يتم الحفظ. تحقّق من مساحة التخزين وأعد المحاولة.");
+		return;
 	} finally {
-		el("save").disabled = false;
+		if (!locked) el("save").disabled = false;
 	}
+	if (locked) return;
+	// A failure refreshing the view must never prompt a second save of a durable invoice.
+	el("invoice").reset();
+	el("lines").replaceChildren();
+	addLine();
+	notice("حُفظت على الجهاز. ستظهر كمسودة في النظام عند المزامنة.");
+	render();
+	tab("history");
+	sync();
 };
 
 async function download(state) {
@@ -696,17 +691,6 @@ async function download(state) {
 	}
 	return data;
 }
-const taskMethods = {
-	order: "erpnext.selling.local_orders.record",
-	schedule: "erpnext.accounts.local_schedule.record",
-	operation: "erpnext.accounts.local_operations.record",
-	approval: "erpnext.accounts.local_approval.decide",
-	batch: "erpnext.stock.local_lots.create",
-	inventory: "erpnext.stock.local_inventory.record",
-	master: "erpnext.selling.local_masters.record",
-	return: "erpnext.accounts.local_returns.record",
-	cash_count: "erpnext.accounts.local_cash_count.record",
-};
 let rerun = false;
 async function pulse() {
 	const queue = vault.state.queue.filter((q) => !q.resolved);
@@ -714,7 +698,7 @@ async function pulse() {
 		company: vault.state.data.company,
 		pending: queue.filter((q) => !q.invoice).length,
 		review: queue.filter((q) => q.review || q.blocked || q.hold).length,
-		version: 21,
+		version: 22,
 	});
 	return result.upgrade;
 }
@@ -731,6 +715,7 @@ async function sync(recheck) {
 	status("جارٍ المزامنة…");
 	try {
 		auth = await api("session");
+		if (locked) return;
 		if (
 			auth.user !== vault.state.data.user ||
 			!auth.companies.some((c) => c.name === vault.state.data.company)
@@ -738,73 +723,22 @@ async function sync(recheck) {
 			return lock();
 		el("login").hidden = true;
 		if (await pulse()) {
-			status("حدّث التطبيق للمزامنة");
+			status("أغلق كل نوافذ التطبيق وأعد فتحه للتحديث. عملياتك محفوظة.");
 			return;
 		}
-		let interrupted = false;
-		// Resolve against the latest committed queue. A previous acknowledgement
-		// may have replaced temporary local names in a dependent invoice.
-		for (const { body } of vault.state.queue) {
-			const q = vault.state.queue.find((r) => r.body.operation === body.operation);
-			if (!q || q.invoice || q.resolved || (q.review && q.body.operation !== recheck)) continue;
-			if (dependency(q, vault.state.queue)) {
-				if (q.body.operation === recheck) notice("راجع العملية الأصلية وأرسلها أولًا.");
-				continue;
-			}
-			let ack, reason;
-			try {
-				const { workflow, ...outgoing } = q.body;
-				ack = q.body.task
-					? await api(taskMethods[q.body.task], { payload: outgoing }, workflow)
-					: q.body.kind
-					? await api(...request(outgoing), workflow)
-					: await api(q.body.against ? "save_collection" : "save_draft", q.body);
-				if (!ack.name || ack.operation !== q.body.operation) throw new Error("receipt");
-			} catch (err) {
-				ack = null;
-				reason =
-					err.reason ||
-					(err.status === 403
-						? "تحقّق من صلاحية الترحيل."
-						: "راجع الحسابات والمبلغ والتاريخ وحالة المستند قبل إعادة المحاولة.");
-				if (err.status === 401) throw err;
-				if (err.status === 403) {
-					// A revoked item can block this invoice without invalidating the whole session.
-					const current = await api("session");
-					if (current.user !== auth.user) return lock();
-					if (current.csrf !== auth.csrf) throw err;
-				}
-				if (![400, 403, 404, 417, 422].includes(err.status)) {
-					if (!err.status || err.status === 429) throw err;
-					interrupted = true;
-					continue;
-				}
-			}
-			await vault.commit((s) => {
-				const current = s.queue.find((r) => r.body.operation === q.body.operation);
-				if (ack) {
-					current.invoice = ack.name;
-					if (current.body.mode === "photo") delete current.body.image;
-					if (ack.payment) current.payment = ack.payment;
-					current.hold = Boolean(ack.waiting);
-					if (current.body.task === "batch") {
-						for (const r of s.queue) if (!r.invoice && !r.resolved) resolveBatchRefs(s, r.body);
-					}
-					if (current.body.task === "master") {
-						for (const r of s.queue) if (!r.invoice && !r.resolved) resolveMasterRefs(s, r.body);
-					}
-					current.review = false;
-				} else {
-					current.review = true;
-					current.reason = reason;
-				}
-				setDependencies(s.queue);
-				const done = s.queue.filter((r) => r.invoice && !r.body.kind && !r.body.task).slice(-30);
-				s.queue = s.queue.filter((r) => r.body.kind || r.body.task || !r.invoice || done.includes(r));
-			});
-			render();
-		}
+		await replayPending({
+			vault,
+			api,
+			auth,
+			recheck,
+			onProgress: () => {
+				if (!locked) render();
+			},
+			onBlocked: () => notice("راجع العملية الأصلية وأرسلها أولًا."),
+		});
+		if (locked) return;
 		const data = await download(vault.state);
+		if (locked) return;
 		if (data.user !== auth.user || data.company !== vault.state.data.company) return lock();
 		await vault.commit((s) => {
 			const blocked = s.queue.filter((q) => q.blocked && !q.invoice && !q.resolved && !q.review);
@@ -812,9 +746,10 @@ async function sync(recheck) {
 			// A decision from this device or a different approver can release a blocked voucher.
 			if (blocked.some((q) => !q.blocked)) rerun = true;
 		});
+		if (locked) return;
 		render();
 		await pulse();
-		if (interrupted) throw new Error("retry");
+		if (locked) return;
 		retry = 0;
 		status("متصل");
 		if (vault.state.queue.some((q) => (q.review || q.blocked) && !q.resolved))
@@ -822,6 +757,7 @@ async function sync(recheck) {
 		else if (!vault.state.queue.some((q) => !q.invoice && !q.resolved)) notice();
 	} catch (err) {
 		if (locked) return;
+		if (err.message === "identity") return lock();
 		if ([401, 403].includes(err.status)) {
 			el("workspace").prepend(el("login"));
 			el("login").hidden = false;
@@ -832,8 +768,9 @@ async function sync(recheck) {
 		status(err.status ? "توقفت المزامنة" : navigator.onLine ? "بانتظار الاتصال" : "دون اتصال");
 		retry = Math.min(6, retry + 1);
 		if (!navigator.onLine && vault.state.queue.some((q) => !q.invoice && !q.review && !q.resolved)) {
-			navigator.serviceWorker.ready
-				.then((reg) => reg.sync?.register("erpnext-pending"))
+			navigator.serviceWorker
+				?.getRegistration()
+				.then((reg) => reg?.sync?.register("erpnext-pending"))
 				.catch(() => {});
 		}
 	} finally {
@@ -841,7 +778,7 @@ async function sync(recheck) {
 			syncing = el("sync").disabled = false;
 			timer = setTimeout(
 				() => sync(),
-				rerun ? 0 : retry ? Math.min(120000, 2000 * 2 ** retry) : 300000
+				retry ? Math.min(120000, 2000 * 2 ** retry) : rerun ? 0 : 300000
 			);
 			rerun = false;
 		}

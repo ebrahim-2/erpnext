@@ -329,7 +329,7 @@ def record(payload: dict):
 	doctype = local_trade.INVOICES[data.trade]
 	key, digest, previous = local_sales._check_receipt(data.actor, data.operation, doctype, payload)
 	if previous:
-		return local_pos.replay(previous, data.cash)
+		return local_pos.replay(previous, data.cash, data.company)
 	if "cash" in data:
 		if data.trade != "sale" or data.fx:
 			local_pos.invalid()

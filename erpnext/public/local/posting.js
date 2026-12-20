@@ -1,7 +1,8 @@
-import { priceOptions } from "./pos.js";
+import { priceOptions, verifyPacks } from "./pos.js";
 import { scanItem, cashInputs, cashboxes, cashSummary, verifyCash } from "./pos.js";
 import { orderDetails, orderModes, orderForm, verifyOrder } from "./orders.js";
 import {
+	isReceiptPhoto,
 	operationModes,
 	operationAllowed,
 	operationForm,
@@ -162,6 +163,7 @@ export function setupPosting({
 			state.queue.some(
 				(r) =>
 					!r.resolved &&
+					!isReceiptPhoto(r.body) &&
 					(r.body.source === b.operation ||
 						r.body.original === b.operation ||
 						(q.invoice && r.body.against === q.invoice)) &&
@@ -207,6 +209,7 @@ export function setupPosting({
 				(q) =>
 					(!q.included || q.hold) &&
 					q.body.task !== "schedule" &&
+					!isReceiptPhoto(q.body) &&
 					!q.resolved &&
 					(q.body.kind || q.body.task || !q.invoice) &&
 					((r.against &&
@@ -528,14 +531,17 @@ export function setupPosting({
 						"إضافة " + pack.label + " · " + pack.factor + " " + unit.textContent,
 						() => {
 							try {
-								if (units(number(qty.value) || "0") > 0n && item.dataset.pack !== pack.unit) {
+								if (
+									units(number(qty.value) || "0") > 0n &&
+									(item.dataset.pack !== pack.unit ||
+										units(item.dataset.packFactor) !== units(pack.factor))
+								) {
 									qty.setCustomValidity("ابدأ بكمية صفر لإضافة عبوة بسعرها المستقل.");
 									qty.reportValidity();
 									qty.oninput = () => qty.setCustomValidity("");
 									return;
 								}
-								item.dataset.pack = pack.unit;
-								prices(true);
+								item.setPack(pack);
 								qty.value = money(
 									units(number(qty.value) || "0") + units(pack.factor)
 								).replace(/\.?0+$/, "");
@@ -593,8 +599,14 @@ export function setupPosting({
 					});
 			}
 			line.prices = prices;
+			item.setPack = (pack) => {
+				item.dataset.pack = pack.unit;
+				item.dataset.packFactor = pack.factor;
+				prices(true);
+			};
 			item.onchange = () => {
 				delete item.dataset.pack;
+				delete item.dataset.packFactor;
 				qty.setCustomValidity("");
 				current = items.find((r) => r.name === item.value);
 				unit.textContent = current?.unit || current?.stock_uom || "";
@@ -608,6 +620,9 @@ export function setupPosting({
 				code: item.value,
 				qty: number(qty.value),
 				unit: current?.stock_uom,
+				...(item.dataset.pack
+					? { pack_unit: item.dataset.pack, pack_factor: item.dataset.packFactor }
+					: {}),
 				rate: number(rate.value),
 				account: stocked
 					? selectedWarehouse()
@@ -902,6 +917,8 @@ export function setupPosting({
 		}
 		if (b.cash) verifyCash(vault.state, b);
 		const total = validate(b, info.precision);
+		if (!b.original && ["sale", "purchase"].includes(b.kind))
+			verifyPacks(b.lines, vault.state.data.inventory);
 		if (b.kind === "sale" && !b.original && !b.cash) checkCredit(vault.state, b);
 		const fx = vault.state.data.fx;
 		const currentParty =
@@ -1057,6 +1074,8 @@ export function setupPosting({
 				if (b.settlement) verifySettlement(s, b);
 				if (b.task === "operation") verifyOperation(s, b, today());
 				if (b.task === "order") verifyOrder(s, b, today());
+				if (!b.original && ["sale", "purchase"].includes(b.kind))
+					verifyPacks(b.lines, s.data.inventory);
 				verifyInvoiceStock(s, b);
 				if (s.queue.some((q) => q.body.operation === b.operation))
 					throw new RangeError("سُجلت العملية سابقًا.");

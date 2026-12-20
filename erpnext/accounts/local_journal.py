@@ -172,7 +172,7 @@ def post(
 	"""Validate and submit exactly once, or roll back the receipt with the voucher."""
 	org = _authorize(actor, company, "create")
 	payload = [JOURNAL, "opening" if opening else "post", company, date, currency, lines, remark]
-	key, digest, previous = local_sales._check_receipt(actor, operation, JOURNAL, payload)
+	key, digest, previous = local_sales._check_receipt(actor, operation, JOURNAL, payload, company=company)
 	if previous:
 		return previous
 	day = _date(date)
@@ -245,7 +245,7 @@ def reverse(actor: str, operation: str, company: str, date: str, original: str):
 	"""Cancel this actor's original posted journal. ERPNext sets the ledger reversal date."""
 	org = _authorize(actor, company, "cancel")
 	payload = [JOURNAL, "reverse", company, date, original]
-	key, digest, previous = local_sales._check_receipt(actor, operation, JOURNAL, payload)
+	key, digest, previous = local_sales._check_receipt(actor, operation, JOURNAL, payload, company=company)
 	if previous:
 		return previous
 	day = _date(date)

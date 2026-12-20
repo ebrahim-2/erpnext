@@ -2,6 +2,7 @@
 """Optional encrypted exports to an operator-mounted, private filesystem."""
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -33,13 +34,18 @@ def _digest(path):
 
 def verify(directory):
 	path = Path(directory)
-	manifest = json.loads((path / "manifest.json").read_text())
+	manifest_file = path / "manifest.json"
+	if manifest_file.is_symlink():
+		raise ValueError("Invalid backup manifest")
+	manifest = json.loads(manifest_file.read_text())
 	files = {}
 	for key in PARTS:
 		entry = manifest["files"][key]
 		file = path / entry["name"]
 		if (
-			file.parent != path
+			file.name != entry["name"]
+			or str(file.resolve()) in files.values()
+			or file.parent != path
 			or file.is_symlink()
 			or not file.is_file()
 			or not file.stat().st_size
@@ -121,16 +127,34 @@ def restore_drill(directory, site):
 
 	if not re.fullmatch(r"recovery-[a-z0-9-]+\.test", site):
 		raise ValueError("Expected recovery-<name>.test")
-	target = Path.cwd() / "sites" / site
-	if target.is_symlink() or not target.is_dir():
+	sites = Path.cwd() / "sites"
+	target = sites / site / "site_config.json"
+	if target.resolve() != target or not target.is_file():
 		raise ValueError("Missing recovery site")
-	config = json.loads((target / "site_config.json").read_text())
-	if (
-		config.get("local_restore_drill") != 1
-		or not config.get("pause_scheduler")
-		or not config.get("mute_emails")
-	):
+	config = json.loads(target.read_text())
+	if not all(config.get(key) == 1 for key in ("local_restore_drill", "pause_scheduler", "mute_emails")):
 		raise ValueError("Recovery site must explicitly enable drill mode, pause scheduling and mute mail")
+
+	# Bench restore can recreate both the database and its login. A different
+	# site name alone is not enough to ensure either one is disposable.
+	if any(name.startswith("FRAPPE_DB_") for name in os.environ):
+		raise ValueError("Remove database environment overrides before a restore drill")
+	common_file = sites / "common_site_config.json"
+	common = json.loads(common_file.read_text()) if common_file.exists() else {}
+	if common.get("extra_config") or config.get("extra_config"):
+		raise ValueError("Use an isolated bench without dynamic database configuration")
+	database = config.get("db_name")
+	user = config.get("db_user") or common.get("db_user") or database
+	if not database or not user:
+		raise ValueError("Set a dedicated recovery database")
+	for sibling in sites.glob("*/site_config.json"):
+		if sibling == target:
+			continue
+		other = common | json.loads(sibling.read_text())
+		other_db = other.get("db_name") or other.get("db_user")
+		other_user = other.get("db_user") or other_db
+		if database.casefold() == (other_db or "").casefold() or user == other_user:
+			raise ValueError("Recovery database and user must be dedicated to the drill")
 	manifest = json.loads((Path(directory) / "manifest.json").read_text())
 	if manifest["site"] == site:
 		raise ValueError("Source and destination must differ")

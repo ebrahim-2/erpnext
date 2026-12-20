@@ -159,7 +159,7 @@ def snapshot(
 		"offline_hours": min(720, max(1, cint(frappe.conf.get("local_offline_hours", 24)))),
 		"inventory": None if books["sales_only"] else local_inventory.snapshot(company),
 		"cash_count": local_cash_count.snapshot(company) if books["can_read_ledger"] else None,
-		"masters": local_masters.snapshot(company),
+		"masters": None if books["sales_only"] else local_masters.snapshot(company),
 		"books": books,
 		"fx": local_fx.snapshot(company) if books["can_read_ledger"] else None,
 		"taxes": local_taxes.snapshot(company) if books["can_read_ledger"] else None,
@@ -169,7 +169,9 @@ def snapshot(
 		"open_invoices": _open_invoices(company, invoices or []) if books["can_read_ledger"] else [],
 		"payables": local_payment.snapshot(company) if books["permissions"]["payment"] else None,
 		"confirmed": _confirmed(company, pending or []),
-		"collections": _collection_snapshot(company) if can_read_sales and _can_collect() else None,
+		"collections": _collection_snapshot(company)
+		if can_read_sales and not books["sales_only"] and _can_collect()
+		else None,
 		"customers": customers[:5000],
 		"items": items[:10000],
 		"recent": recent,
@@ -409,7 +411,9 @@ def save_draft(
 	frappe.has_permission(INVOICE, "create", throw=True)
 	company_doc = _company(company)
 	payload = [company, customer, currency, date, lines]
-	key, digest, previous = _check_receipt(actor, operation, INVOICE, payload)
+	key, digest, previous = _check_receipt(
+		actor, operation, INVOICE, payload, company=company, sale_draft=True
+	)
 	if previous:
 		return previous
 	if company_doc.default_currency != currency or not date or getdate(date) > getdate(today()):
@@ -452,6 +456,8 @@ def save_draft(
 
 
 def _operation_key(actor, operation):
+	if not isinstance(operation, str):
+		frappe.throw(_("Invalid request ID"))
 	try:
 		operation_id = UUID(operation)
 	except ValueError:
@@ -486,8 +492,10 @@ def finish_posting(key, doctype, name, operation, company, action="post"):
 	return {"name": name, "operation": operation}
 
 
-def _check_receipt(actor, operation, doctype, payload):
+def _check_receipt(actor, operation, doctype, payload, *, company=None, sale_draft=False):
 	check_profile()
+	if actor != frappe.session.user:
+		raise frappe.PermissionError
 	key = _operation_key(actor, operation)
 	digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 	previous = frappe.db.get_value(
@@ -502,6 +510,17 @@ def _check_receipt(actor, operation, doctype, payload):
 		if previous.action in ("post", "reverse") and doc.docstatus == 0 and doc.meta.is_submittable:
 			ack["waiting"] = True
 		return key, digest, ack
+
+	# Re-check the current operator policy for queued work from an older
+	# download. Confirming an already accepted receipt above writes nothing.
+	if isinstance(payload, dict):
+		company = payload.get("company")
+	if not isinstance(company, str) or not company:
+		raise frappe.PermissionError
+	if not sale_draft and frappe.db.get_value(
+		"Local Operator Policy", {"user": actor, "company": company}, "sales_only"
+	):
+		frappe.throw(_("ملف المبيعات يسمح بحفظ مسودات البيع فقط. راجع المسؤول."), frappe.PermissionError)
 
 	# A queued request for review may not silently become a direct post when
 	# the workflow is removed or edited before reconnection.
@@ -641,7 +660,7 @@ def _receive(
 	if post:
 		frappe.has_permission("GL Entry", throw=True)
 		payload = ["post", control, source, *payload]
-	key, digest, previous = _check_receipt(actor, operation, PAYMENT, payload)
+	key, digest, previous = _check_receipt(actor, operation, PAYMENT, payload, company=company)
 	if previous:
 		return previous
 	if any(not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", x) for x in (amount, outstanding)):
@@ -759,7 +778,9 @@ def reverse_collection(actor: str, operation: str, company: str, date: str, orig
 		raise frappe.PermissionError
 	_company(company)
 	frappe.has_permission(PAYMENT, "cancel", throw=True)
-	key, digest, previous = _check_receipt(actor, operation, PAYMENT, ["reverse", company, date, original])
+	key, digest, previous = _check_receipt(
+		actor, operation, PAYMENT, ["reverse", company, date, original], company=company
+	)
 	if previous:
 		return previous
 	name = original_posting(actor, original, PAYMENT, company)

@@ -65,6 +65,38 @@ class TestLocalPOS(ERPNextTestSuite):
 		args["cash"]["payment"] = str(uuid4())
 		self.assertRaises(frappe.ValidationError, local_returns.record, args)
 
+	def test_pack_conversion_checked_only_before_new_posting(self):
+		from erpnext.stock.doctype.item.test_item import create_item
+
+		self.load_test_records("Stock Entry")
+		item = create_item(f"Local pack {uuid4().hex}", stock_uom="Nos")
+		item.append("uoms", {"uom": "_Test UOM", "conversion_factor": 12})
+		item.save()
+		line = self.args["lines"][0]
+		line.update(code=item.name, unit="Nos", qty="12", rate="18", pack_unit="_Test UOM", pack_factor="12")
+		self.args.update(total="216")
+		for change in ({"pack_factor": "6"}, {"pack_unit": "Nos"}, {"pack_factor": "0"}):
+			self.assertRaises(
+				frappe.ValidationError,
+				local_trade.post,
+				**(self.args | {"lines": [line | change]}),
+			)
+		result = local_trade.post(**self.args)
+		doc = frappe.get_doc("Sales Invoice", result["name"])
+		row = doc.items[0]
+		self.assertEqual((row.uom, row.qty, row.rate, doc.grand_total), ("Nos", 12, 18, 216))
+		item.reload()
+		next(u for u in item.uoms if u.uom == "_Test UOM").conversion_factor = 6
+		item.save()
+		self.assertEqual(local_trade.post(**self.args), result)
+		fresh = self.args | {"operation": str(uuid4()), "cash": self.args["cash"] | {"payment": str(uuid4())}}
+		self.assertRaises(frappe.ValidationError, local_trade.post, **fresh)
+		self.assertFalse(
+			frappe.db.exists(
+				local_sales.RECEIPT, local_sales._operation_key(fresh["actor"], fresh["operation"])
+			)
+		)
+
 	def test_invalid_tender_or_cashbox(self):
 		for changed in [{"tendered": "150"}, {"account": "_Test Bank - _TC"}, {"shift": ""}]:
 			self.assertRaises(

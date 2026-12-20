@@ -1,5 +1,6 @@
 import { cashboxes, cashInputs, verifyCash } from "./pos.js";
 import { ruleFor } from "./approval.js";
+import { isReceiptPhoto } from "./operations.js";
 import { estimatedMovement } from "./valuation.js";
 import {
 	enqueue,
@@ -63,7 +64,7 @@ export function validateReturn(body, precision = 6) {
 
 // Keep per-line and per-serial limits even after earlier notes reach the server.
 // The confirmed balance already includes those notes and any cash settlements.
-function available(q, { data, queue }, date) {
+export function returnAvailability(q, { data, queue }, date) {
 	if (!q || q.review || q.blocked || q.resolved) return;
 	const b = q.body,
 		books = data.books;
@@ -121,7 +122,7 @@ function available(q, { data, queue }, date) {
 	const used = new Set();
 	for (const r of queue) {
 		const note = r.body;
-		if (r.resolved || note.task === "schedule") continue;
+		if (r.resolved || note.task === "schedule" || isReceiptPhoto(note)) continue;
 		if (note.original === b.operation) return;
 		if (
 			note.source !== b.operation &&
@@ -156,8 +157,8 @@ function available(q, { data, queue }, date) {
 	};
 }
 
-function payload(state, q, date, operation, selection, cash) {
-	const limit = available(q, state, date);
+export function returnPayload(state, q, date, operation, selection, cash) {
+	const limit = returnAvailability(q, state, date);
 	if (!limit || Boolean(limit.refund) !== Boolean(cash) || (!selection && !limit.full))
 		throw new RangeError("تغيّرت الفاتورة أو رصيدها. راجع السجل وأعد المحاولة.");
 	const b = q.body;
@@ -173,7 +174,9 @@ function payload(state, q, date, operation, selection, cash) {
 		total: b.total,
 		party: b.party,
 		control: b.control,
-		lines: structuredClone(b.lines),
+		// Return the stock units that were actually invoiced, even if the
+		// packaging has since changed or the customer returns just one unit.
+		lines: b.lines.map((line) => Object.fromEntries(lineFields.map((k) => [k, line[k]]))),
 	};
 	if (cash) {
 		body.cash = cash;
@@ -272,7 +275,7 @@ export function setupReturns({
 		if (expired()) return;
 		const b = q.body,
 			sale = b.kind === "sale";
-		const limit = available(q, vault.state, today());
+		const limit = returnAvailability(q, vault.state, today());
 		if (!limit) return;
 		const directory = masterDirectory(vault.state);
 		const items = sale ? directory.items : directory.buy_items;
@@ -347,7 +350,7 @@ export function setupReturns({
 			candidate = null;
 			total.textContent = error.textContent = "";
 			try {
-				const body = payload(vault.state, q, today(), operation, selection, readRefund?.());
+				const body = returnPayload(vault.state, q, today(), operation, selection, readRefund?.());
 				const amount = tradeAmount(body);
 				total.textContent =
 					"قيمة المرتجع " +
@@ -378,7 +381,7 @@ export function setupReturns({
 		try {
 			await vault.commit((s) => {
 				const q = s.queue.find((r) => r.body.operation === body.source);
-				const fresh = payload(s, q, today(), body.operation, selection, body.cash);
+				const fresh = returnPayload(s, q, today(), body.operation, selection, body.cash);
 				if (JSON.stringify(fresh) !== JSON.stringify(body))
 					throw new RangeError("تغيّرت بيانات الفاتورة أو المخزون. راجع المرتجع.");
 				enqueue(s, body, null, reviewedRule);
@@ -397,7 +400,7 @@ export function setupReturns({
 		sync();
 	};
 	function offer(q, actions) {
-		const limit = available(q, vault.state, today());
+		const limit = returnAvailability(q, vault.state, today());
 		if (!limit) return;
 		for (const partial of limit.full ? [false, true] : [true]) {
 			const button = add(

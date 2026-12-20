@@ -2,11 +2,14 @@
 
 import hashlib
 import json
+from collections import defaultdict
+from decimal import Decimal
 from math import isfinite
 from unicodedata import normalize
 
 import frappe
 from frappe import _
+from frappe.model import get_permitted_fields
 from frappe.model.document import Document
 from frappe.utils import flt, get_datetime, getdate
 
@@ -93,11 +96,7 @@ class RemittanceRecord(Document):
 			frappe.throw(_("لا يمكن إعادة فتح حوالة ملغاة أو مرفوضة أو مرتجعة."))
 		if before and before.status == "تم الاستلام" and self.status not in ("تم الاستلام", "مرتجعة"):
 			frappe.throw(_("بعد الاستلام يمكن تسجيل الإرجاع فقط."))
-		if (
-			self.status in CLOSED
-			and (not before or self.status != before.status)
-			and not (self.close_reason or "").strip()
-		):
+		if self.status in CLOSED and not (self.close_reason or "").strip():
 			frappe.throw(_("اكتب سبب الإرجاع أو الرفض أو الإلغاء."))
 		if self.status in CLOSED or self.status == "تم الاستلام":
 			self.follow_up_date = None
@@ -123,34 +122,49 @@ class RemittanceRecord(Document):
 		incoming = self.direction == "واردة"
 		if incoming and self.status != "تم الاستلام":
 			frappe.throw(_("أكّد استلام الحوالة الواردة قبل ربطها بسند قبض."))
-		if payment.payment_type != ("Receive" if incoming else "Pay"):
-			frappe.throw(_("اختر سند قبض للحوالة الواردة أو سند دفع للحوالة الصادرة."))
-		party = self.customer if incoming else self.supplier
-		if party and (
-			payment.party != party or payment.party_type != ("Customer" if incoming else "Supplier")
-		):
-			frappe.throw(_("الطرف في السند مختلف عن الطرف في الحوالة."))
-		amount = "received_amount" if incoming else "sent_amount"
-		currency = self.received_currency if incoming else self.sent_currency
-		side = "paid_to" if incoming else "paid_from"
-		paid = payment.received_amount if incoming else payment.paid_amount
-		if currency != payment.get(side + "_account_currency") or flt(
-			paid, self.precision(amount)
-		) != self.get(amount):
-			frappe.throw(_("لا يتطابق مبلغ السند أو عملته مع الحوالة."))
+		if reason := _payment_issue(self, payment):
+			frappe.throw(reason)
 
 	def validate_fee(self, journal):
-		if not self.fee or len(journal.accounts) != 2 or journal.voucher_type != JOURNAL:
+		if len(journal.accounts) != 2 or journal.voucher_type != JOURNAL:
 			frappe.throw(_("اختر قيد عمولة مستقلًا من حسابين."))
-		rows = sorted(journal.accounts, key=lambda row: row.debit_in_account_currency, reverse=True)
-		for row, side in zip(rows, ["debit", "credit"], strict=True):
-			account = _account(self.company, row.account, self.fee_currency)
-			if (
-				flt(row.get(side + "_in_account_currency"), self.precision("fee")) != self.fee
-				or (side == "debit" and account.root_type != "Expense")
-				or (side == "credit" and account.account_type not in ("Bank", "Cash"))
-			):
-				frappe.throw(_("راجع حساب مصروف العمولة ومبلغها وعملتها وحساب الدفع."))
+		accounts = {
+			row.account: _account(self.company, row.account, self.fee_currency) for row in journal.accounts
+		}
+		if not _fee_matches(self, journal.voucher_type, journal.accounts, accounts):
+			frappe.throw(_("راجع حساب مصروف العمولة ومبلغها وعملتها وحساب الدفع."))
+
+
+def _payment_issue(record, payment):
+	incoming = record.direction == "واردة"
+	if payment.payment_type != ("Receive" if incoming else "Pay"):
+		return _("اختر سند قبض للحوالة الواردة أو سند دفع للحوالة الصادرة.")
+	party = record.customer if incoming else record.supplier
+	if party and (payment.party != party or payment.party_type != ("Customer" if incoming else "Supplier")):
+		return _("الطرف في السند مختلف عن الطرف في الحوالة.")
+	amount = record.received_amount if incoming else record.sent_amount
+	currency = record.received_currency if incoming else record.sent_currency
+	account_currency = payment.paid_to_account_currency if incoming else payment.paid_from_account_currency
+	paid = payment.received_amount if incoming else payment.paid_amount
+	if currency != account_currency or Decimal(str(paid or 0)) != Decimal(str(amount or 0)):
+		return _("لا يتطابق مبلغ السند أو عملته مع الحوالة.")
+
+
+def _fee_matches(record, voucher_type, lines, accounts):
+	if not record.fee or len(lines) != 2 or voucher_type != JOURNAL:
+		return False
+	rows = sorted(lines, key=lambda row: row.debit_in_account_currency or 0, reverse=True)
+	for row, side in zip(rows, ["debit", "credit"], strict=True):
+		account = accounts.get(row.account)
+		if (
+			not account
+			or account.account_currency != record.fee_currency
+			or Decimal(str(row.get(side + "_in_account_currency") or 0)) != Decimal(str(record.fee))
+			or (side == "debit" and account.root_type != "Expense")
+			or (side == "credit" and account.account_type not in ("Bank", "Cash"))
+		):
+			return False
+	return True
 
 
 @frappe.whitelist(methods=["POST"])
@@ -238,14 +252,64 @@ def create_draft(name: str, modified: str, account: str, kind: str, expense: str
 	return voucher.name
 
 
+def _submitted(company, rows, dt, link, fields):
+	from erpnext.accounts.local_balances import _can_read
+
+	names = [row[link] for row in rows if row[link]]
+	if not names or not _can_read(dt, fields):
+		return {}
+	return {
+		doc.name: doc
+		for doc in frappe.get_list(
+			dt, filters={"company": company, "name": ["in", names], "docstatus": 1}, fields=fields, limit=0
+		)
+	}
+
+
+def _fee_details(company, journals):
+	from erpnext.accounts.local_balances import _can_read
+
+	lines = defaultdict(list)
+	if not journals:
+		return lines, {}
+	meta = frappe.get_meta(JOURNAL)
+	fields = ["parent", "account", "debit_in_account_currency", "credit_in_account_currency"]
+	account_fields = ["name", "account_currency", "account_type", "root_type"]
+	if (
+		meta.get_field("accounts").permlevel not in meta.get_permlevel_access("read")
+		or not _can_read("Account", account_fields)
+		or not set(fields).issubset(
+			get_permitted_fields("Journal Entry Account", parenttype=JOURNAL, permission_type="read")
+		)
+	):
+		return lines, {}
+	# Restrict child rows to the posted journals the caller can actually read.
+	accounts = set()
+	for line in frappe.get_all(
+		"Journal Entry Account",
+		fields=fields,
+		filters={"parenttype": JOURNAL, "parentfield": "accounts", "parent": ["in", list(journals)]},
+	):
+		lines[line.parent].append(line)
+		accounts.add(line.account)
+	if not accounts:
+		return lines, {}
+	return lines, {
+		account.name: account
+		for account in frappe.get_list(
+			"Account",
+			fields=account_fields,
+			filters={"company": company, "name": ["in", list(accounts)]},
+			limit=0,
+		)
+	}
+
+
 @frappe.whitelist()
 def reconcile_network(
 	company: str, network: str, from_date: str, to_date: str, statement: str = "", balances: str = ""
 ):
 	"""Compare network activity with readable, submitted payment and expense vouchers."""
-	from collections import defaultdict
-	from decimal import Decimal
-
 	from erpnext.accounts.local_balances import _can_read
 
 	_read("Company", company)
@@ -260,6 +324,8 @@ def reconcile_network(
 		"received_currency",
 		"received_amount",
 		"payment_entry",
+		"customer",
+		"supplier",
 		"fee_currency",
 		"fee",
 		"fee_entry",
@@ -282,18 +348,25 @@ def reconcile_network(
 	)
 	rows = [row for row in rows if _normalized(row.network) == _normalized(network)]
 
-	def posted(dt, field):
-		names = [row[field] for row in rows if row[field]]
-		if not names or not frappe.has_permission(dt, "read"):
-			return set()
-		return set(
-			frappe.get_list(
-				dt, filters={"company": company, "name": ["in", names], "docstatus": 1}, pluck="name", limit=0
-			)
-		)
-
-	payments = posted(PAYMENT, "payment_entry")
-	fees = posted(JOURNAL, "fee_entry")
+	# A linked draft can be edited before submission. Recheck its final contents.
+	payments = _submitted(
+		company,
+		rows,
+		PAYMENT,
+		"payment_entry",
+		[
+			"name",
+			"payment_type",
+			"party",
+			"party_type",
+			"paid_amount",
+			"received_amount",
+			"paid_to_account_currency",
+			"paid_from_account_currency",
+		],
+	)
+	fees = _submitted(company, rows, JOURNAL, "fee_entry", ["name", "voucher_type"])
+	lines, accounts = _fee_details(company, fees)
 	totals = defaultdict(lambda: defaultdict(Decimal))
 	issues = []
 	for row in rows:
@@ -313,16 +386,20 @@ def reconcile_network(
 			amount = Decimal(str(row.received_amount if incoming else row.sent_amount))
 			key = "received" if incoming else "sent"
 			totals[code][key] += amount
-			if row.payment_entry in payments:
-				totals[code][key + "_posted"] += amount
-			else:
+			if row.payment_entry not in payments:
 				review(_("لا يظهر سند معتمد"))
+			elif reason := _payment_issue(row, payments[row.payment_entry]):
+				review(reason)
+			else:
+				totals[code][key + "_posted"] += amount
 		if row.fee:
 			totals[row.fee_currency]["fees"] += Decimal(str(row.fee))
-			if row.fee_entry in fees:
-				totals[row.fee_currency]["fees_posted"] += Decimal(str(row.fee))
-			else:
+			if row.fee_entry not in fees:
 				review(_("لا يظهر قيد عمولة معتمد"))
+			elif not _fee_matches(row, fees[row.fee_entry].voucher_type, lines[row.fee_entry], accounts):
+				review(_("راجع تطابق قيد العمولة وصلاحية الاطلاع على حساباته."))
+			else:
+				totals[row.fee_currency]["fees_posted"] += Decimal(str(row.fee))
 	from erpnext.accounts.pilot_review import compare_statement
 
 	if balances and not statement:
