@@ -110,33 +110,11 @@ frappe.pages["adviser-review"].on_page_load = function (wrapper) {
 		change: refresh,
 	});
 	page.set_secondary_action("تحديث", refresh);
-	page.add_menu_item("إعداد حسب النشاط", () => {
-		const options = {
-			تجزئة: [
-				["POS Profile", "نقطة البيع"],
-				["Mode of Payment", "طرق الدفع"],
-				["Item Price", "أسعار البيع"],
-				["Warehouse", "المستودعات"],
-			],
-			"جملة وتوزيع": [
-				["Price List", "قوائم الأسعار"],
-				["Payment Terms Template", "شروط السداد"],
-				["Warehouse", "المستودعات"],
-				["Promotional Scheme", "العروض"],
-			],
-			خدمات: [
-				["Item", "الخدمات"],
-				["Project", "المشاريع"],
-				["Cost Center", "مراكز التكلفة"],
-				["Payment Terms Template", "شروط السداد"],
-			],
-			"تحويلات وصرافة": [
-				["Branch Exchange Rate", "أسعار الفروع"],
-				["Account", "الحسابات"],
-				["Remittance Record", "الحوالات"],
-				["Cashbox Close", "جرد الصندوق"],
-			],
-		};
+	page.add_menu_item("إعداد حسب النشاط", async () => {
+		const selected = company.get_value();
+		if (!selected) return frappe.msgprint("اختر الشركة أولًا.");
+		const options = await setupCall("erpnext.accounts.page.adviser_review.industry_setup.options");
+		if (!options) return;
 		frappe.prompt(
 			[
 				{
@@ -161,6 +139,14 @@ frappe.pages["adviser-review"].on_page_load = function (wrapper) {
 								frappe.set_route("List", doctype);
 							})
 							.appendTo(dialog.fields_dict.links.$wrapper);
+				if (kind !== "تحويلات وصرافة" && frappe.model.can_create("Item")) {
+					dialog.set_secondary_action_label("صنف حسب النشاط");
+					dialog.set_secondary_action(() => industryItem(selected, kind, dialog));
+				}
+				if (kind !== "تحويلات وصرافة" && frappe.user.has_role("System Manager"))
+					dialog.set_primary_action("معاينة إعداد النشاط", () =>
+						previewIndustry(selected, kind, dialog)
+					);
 				dialog.show();
 			},
 			"خطوات الإعداد",
@@ -330,7 +316,7 @@ async function reviewOpening(company) {
 	const input = dialog.fields_dict.input_area.$wrapper;
 	$("<p>")
 		.text(
-			"نموذج مراجعة فقط. استخدم قالب الاستيراد الأصلي بعد مطابقة المجاميع. لا تستورد الدين نفسه كرصيد وفاتورة."
+			"للمعاينة فقط. اختر مطابقة ملفات الافتتاح لمراجعة الملفات معًا واستيرادها. لا تستورد الدين نفسه كرصيد وفاتورة."
 		)
 		.appendTo(input);
 	file = $('<input type="file" accept=".csv" aria-label="ملف المراجعة">').appendTo(input)[0];
@@ -387,8 +373,8 @@ function reviewFiles(company) {
 				sheets[key] = await file.text();
 				if (request !== revision) return;
 			}
-			const data = await frappe.xcall(path + "review_batch", { company, sheets });
-			if (request !== revision) return;
+			const data = await setupCall(path + "review_batch", { company, sheets });
+			if (!data || request !== revision) return;
 			const line = (text) => $("<p>").text(text).appendTo(out);
 			line("السجلات " + data.count + " · الأخطاء " + data.errors);
 			for (const row of [...data.issues, ...data.totals]) line(row.join(" · "));
@@ -404,18 +390,48 @@ function reviewFiles(company) {
 								" سجلًا أساسيًا مشتركًا بين الشركات؟ يُسجّل العملاء والموردون كشركات. احتفظ بربط الرموز الجديدة.",
 							async () => {
 								if (request !== revision) return;
-								const result = await frappe.xcall(path + "import_masters", {
+								const result = await setupCall(path + "import_masters", {
 									company,
 									sheets,
 									groups: dialog.get_values(),
 								});
+								if (!result) return;
 								out.empty();
 								line("رقم الدفعة · " + result.batch);
 								for (const row of result.mapping) line(row.join(" · "));
 							}
 						)
 					);
-			} else line("استخدم قوالب الاستيراد الأصلية للبيانات المالية ثم أعد المطابقة.");
+			} else if (
+				admin &&
+				!Object.keys(sheets).some((k) => ["العملاء", "الموردون", "الأصناف"].includes(k))
+			) {
+				line(
+					"استخدم رموز السجلات الفعلية في النظام. استورد كل مجموعة على حدة بحد أقصى ٥٠ سجلًا. استخدم الاستيراد الأصلي للعملات الأجنبية والدفعات والأرقام التسلسلية."
+				);
+				$("<button type='button' class='btn btn-default'>")
+					.text("معاينة الاستيراد")
+					.appendTo(out)
+					.on("click", () =>
+						previewOperations(
+							company,
+							sheets,
+							() => request === revision,
+							(result) => {
+								if (!result) return;
+								out.empty();
+								line("رقم الدفعة · " + result.batch);
+								for (const row of result.mapping) line(row.join(" · "));
+								line(
+									"راجع المستندات في النظام. التصحيح من المستند الأصلي بعد مراجعة المحاسب."
+								);
+							}
+						)
+					);
+			} else
+				line(
+					"استورد السجلات الأساسية أولًا مع مسؤول النظام ثم استخدم الرموز الجديدة في ملفات الأرصدة."
+				);
 		},
 	});
 	dialog.fields_dict.files.$wrapper.find("input").on("change", () => {
@@ -423,4 +439,131 @@ function reviewFiles(company) {
 		dialog.fields_dict.results.$wrapper.empty();
 	});
 	dialog.show();
+}
+
+async function setupCall(...args) {
+	// Frappe displays validation errors itself. Prompt and confirm callbacks do not await their promises.
+	try {
+		return await frappe.xcall(...args);
+	} catch {
+		return null;
+	}
+}
+
+async function previewIndustry(company, industry, dialog) {
+	const method = "erpnext.accounts.page.adviser_review.industry_setup.prepare";
+	const plan = await setupCall(method, { company, industry });
+	if (!plan) return;
+	if (!plan.pending.length) return frappe.msgprint("جميع المجموعات والقوائم موجودة.");
+	const lines = [
+		company + " · " + industry + " · " + plan.currency,
+		...plan.pending.map(
+			([dt, name]) => (dt === "Item Group" ? "مجموعة أصناف · " : "قائمة بيع · ") + name
+		),
+		"تستخدم المجموعات الجديدة في هذه الشركة قائمة " +
+			plan.records["Price List"][0] +
+			". إنشاء هذه السجلات المشتركة دون تعديل الموجود؟",
+	];
+	frappe.confirm(lines.map((x) => frappe.utils.escape_html(x)).join("<br>"), async () => {
+		const saved = await setupCall(
+			method,
+			{ company, industry, confirmation: plan.confirmation },
+			"POST",
+			{
+				freeze: true,
+			}
+		);
+		if (!saved) return;
+		dialog.hide();
+		frappe.show_alert("تم إعداد المجموعات وقوائم البيع.");
+	});
+}
+
+function previewOperations(company, sheets, current, done) {
+	const path = "erpnext.accounts.page.adviser_review.opening_migration.";
+	frappe.prompt(
+		[
+			{
+				fieldname: "posting_date",
+				label: "تاريخ الافتتاح أو سريان الأسعار",
+				fieldtype: "Date",
+				reqd: 1,
+				default: frappe.datetime.get_today(),
+			},
+		],
+		async ({ posting_date }) => {
+			if (!current()) return;
+			const args = { company, sheets, posting_date };
+			const plan = await setupCall(path + "preview", args);
+			if (!plan || !current()) return;
+			const actions = {
+				catalog: "إضافة الباركود والأسعار إلى السجلات المشتركة بين الشركات.",
+				ledger: "إنشاء قيد افتتاحي واعتماده في دفتر الأستاذ.",
+				invoice:
+					"إنشاء فواتير افتتاحية واعتمادها. تاريخ الاستحقاق هو تاريخ الافتتاح. تُحفظ أرقام الفواتير القديمة في جدول الربط.",
+				stock: plan.temporary
+					? "اعتماد المخزون الافتتاحي وترحيل قيمته إلى الحسابات."
+					: "تسجيل الكميات والقيم في دفتر المخزون فقط. الجرد غير مستمر، لذا راجع القيد المحاسبي المنفصل مع المحاسب.",
+			};
+			const lines = [
+				company + " · " + plan.day + " · " + plan.count + " سجل",
+				Object.keys(sheets).join(" · "),
+				actions[plan.mode],
+			];
+			if (plan.temporary)
+				lines.push(
+					"حساب الافتتاح المؤقت · " + plan.temporary + " · طابق رصيده مع المحاسب بعد الاستيراد."
+				);
+			for (const row of plan.details) lines.push(row.join(" · "));
+			for (const row of plan.totals) lines.push(row.join(" · "));
+			lines.push("تأكد من النسخة الاحتياطية ومن عدم تكرار الأرصدة. هل توافق على التنفيذ؟");
+			frappe.confirm(lines.map((x) => frappe.utils.escape_html(x)).join("<br>"), async () => {
+				if (!current()) return;
+				const result = await setupCall(
+					path + "apply",
+					{ ...args, confirmation: plan.confirmation },
+					"POST",
+					{ freeze: true }
+				);
+				if (result) done(result);
+			});
+		},
+		"مراجعة الاستيراد",
+		"معاينة دون حفظ"
+	);
+}
+
+async function industryItem(company, industry, dialog) {
+	const templates = await setupCall("erpnext.accounts.page.adviser_review.industry_setup.item_templates", {
+		company,
+		industry,
+	});
+	if (!templates) return;
+	if (!Object.keys(templates).length) return frappe.msgprint("جهّز مجموعات النشاط أولًا مع مسؤول النظام.");
+	frappe.prompt(
+		[
+			{
+				fieldname: "group",
+				fieldtype: "Select",
+				label: "مجموعة الصنف",
+				options: Object.keys(templates).join("\n"),
+				reqd: 1,
+			},
+		],
+		({ group }) => {
+			const template = templates[group];
+			if (template.tracking_disabled)
+				return frappe.msgprint(
+					"التتبع معطّل. راجع إعدادات المخزون مع المسؤول قبل إنشاء صنف يحتاج إلى دفعات أو أرقام تسلسلية."
+				);
+			dialog.hide();
+			frappe.model.with_doctype("Item", () => {
+				const doc = frappe.model.get_new_doc("Item");
+				Object.assign(doc, template.values);
+				frappe.set_route("Form", "Item", doc.name);
+			});
+		},
+		"صنف حسب النشاط",
+		"فتح الصنف للمراجعة"
+	);
 }

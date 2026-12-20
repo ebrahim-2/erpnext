@@ -2,7 +2,9 @@
 """Validate opening files and manage reversible imports of master records."""
 
 import csv
+import hashlib
 import io
+import json
 import re
 from collections import defaultdict
 from decimal import Decimal
@@ -136,13 +138,9 @@ MASTERS = {
 }
 
 
-def _batch(company, sheets):
-	from erpnext.accounts.pilot_review import manager
-
-	doc = manager(company)
+def _size_check(sheets):
 	if (
-		doc.is_group
-		or not sheets
+		not sheets
 		or not set(sheets) <= set(SHEETS)
 		or any(not isinstance(t, str) or len(t.encode()) > 2000000 for t in sheets.values())
 		or sum(len(t.encode()) for t in sheets.values()) > 8000000
@@ -150,6 +148,40 @@ def _batch(company, sheets):
 		frappe.throw(
 			_("اختر شركة وملفات بأسماء النماذج الأصلية. الحد مليونا بايت للملف وثمانية ملايين للمجموعة.")
 		)
+
+
+def _digest(value):
+	return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _file_identity(sheets):
+	"""Row order and line endings do not make a new import. Preserve the header and duplicate rows."""
+	_size_check(sheets)
+	data = {}
+	try:
+		for label, text in sheets.items():
+			reader = csv.reader(io.StringIO(text.lstrip("\ufeff")), strict=True)
+			header = next(reader, None)
+			lines = []
+			for row in reader:
+				if not any(v.strip() for v in row):
+					continue
+				if len(lines) >= 200 or len(row) != len(SHEETS[label][0].split(",")):
+					frappe.throw(_("راجع عدد السجلات والأعمدة قبل الاستيراد."))
+				lines.append([_clean(v) for v in row])
+			data[label] = (header, sorted(lines))
+	except csv.Error:
+		frappe.throw(_("تعذّرت قراءة ملف الافتتاح. راجع الفواصل والاقتباسات."))
+	return _digest(data)
+
+
+def _batch(company, sheets):
+	from erpnext.accounts.pilot_review import manager
+
+	doc = manager(company)
+	if doc.is_group:
+		frappe.throw(_("اختر شركة وليست مجموعة."))
+	_size_check(sheets)
 	currencies = frappe.get_list("Currency", filters={"enabled": 1}, pluck="name", limit=0)
 	rows = {}
 	line_numbers = {}
@@ -251,12 +283,28 @@ def review_batch(company: str, sheets: dict):
 
 @frappe.whitelist(methods=["POST"])
 def import_masters(company: str, sheets: dict, groups: dict):
-	import json
-
 	frappe.only_for("System Manager")
+	frappe.get_doc("Company", company, for_update=True).check_permission("read")
 	for label in sorted(sheets):
 		if label in MASTERS:
-			frappe.db.get_value("DocType", MASTERS[label][0], "name", for_update=True)
+			dt = MASTERS[label][0]
+			frappe.has_permission(dt, "create", throw=True)
+			frappe.has_permission(dt, "read", throw=True)
+			frappe.db.get_value("DocType", dt, "name", for_update=True)
+	prefix = "masters-" + _digest([company, frappe.session.user, _file_identity(sheets), groups])
+	previous = frappe.get_query(
+		"Opening Master Batch",
+		fields=["name", "records", "reverted"],
+		filters={"name": ["like", prefix + "-%"], "company": company, "owner": frappe.session.user},
+		ignore_permissions=False,
+		for_update=True,
+		order_by="creation desc",
+		limit=1,
+	).run(as_dict=True)
+	if previous and not previous[0].reverted:
+		return {"batch": previous[0].name, "mapping": [r[:3] for r in json.loads(previous[0].records)]}
+	# A deliberate undo permits a new import. Retries of the current generation share the key.
+	key = prefix + "-" + (_digest(previous[0].name)[:16] if previous else "initial")
 	rows, issues, _totals = _batch(company, sheets)
 	if issues or not set(rows) <= set(MASTERS) or sum(map(len, rows.values())) > 200:
 		frappe.throw(_("راجع الأخطاء واختر حتى ٢٠٠ سجل من العملاء والموردين والأصناف فقط."))
@@ -287,14 +335,12 @@ def import_masters(company: str, sheets: dict, groups: dict):
 			records.append([dt, code, doc.name, str(doc.modified)])
 	batch = frappe.get_doc(
 		dict(doctype="Opening Master Batch", company=company, records=json.dumps(records, ensure_ascii=False))
-	).insert(ignore_permissions=True)
+	).insert(ignore_permissions=True, set_name=key)
 	return {"batch": batch.name, "mapping": [r[:3] for r in records]}
 
 
 @frappe.whitelist(methods=["POST"])
 def undo_masters(company: str, batch: str):
-	import json
-
 	frappe.only_for("System Manager")
 	frappe.get_doc("Company", company).check_permission("read")
 	log = frappe.get_doc("Opening Master Batch", batch, for_update=True)
@@ -302,6 +348,10 @@ def undo_masters(company: str, batch: str):
 	if log.company != company or log.reverted:
 		frappe.throw(_("راجع الشركة والدفعة."))
 	records = json.loads(log.records)
+	if not isinstance(records, list):
+		frappe.throw(
+			_("هذه دفعة تشغيلية. راجع المستندات الأصلية مع المحاسب ولا تحذفها كتراجع عن سجلات أساسية.")
+		)
 	# Validate and lock the full batch before running any individual deletion hooks.
 	grouped = defaultdict(dict)
 	for dt, _code, name, modified in records:
