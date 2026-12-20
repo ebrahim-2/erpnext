@@ -8,7 +8,7 @@ import { setupCashCount, cashCountLabel } from "./cash_count.js";
 import { setupReturns } from "./returns.js";
 import { setupInventory, inventoryLabel, stockCatalog } from "./inventory.js";
 import { setupMasters, masterDirectory, masterLabel, masterName, translatedMasterRef } from "./masters.js";
-import { replayPending } from "./replay.js";
+import { replayPending, snapshotVersions } from "./replay.js";
 import { setupRecovery } from "./recovery.js";
 import { setupDebts } from "./debts.js";
 import { setupPosting } from "./posting.js";
@@ -237,7 +237,7 @@ el("access").onsubmit = async (event) => {
 			cashCount = setupCashCount(context);
 			posting = setupPosting({ ...context, returns: setupReturns(context) });
 			refreshDebts = setupDebts(context);
-			refreshReports = setupReports({ vault, currency, row, el });
+			refreshReports = setupReports({ vault, currency, row, el, today });
 			refreshCollections = setupCollections({
 				vault,
 				number,
@@ -659,12 +659,13 @@ async function download(state) {
 				!q.resolved
 		)
 		.map((q) => q.body.operation);
-	const versions = state.data.versions || {};
+	const versions = snapshotVersions(state.data);
 	const invoices = state.queue
 		.filter((q) => q.invoice && !q.body.original && ["sale", "purchase"].includes(q.body.kind))
 		.map((q) => q.body.operation);
 	const waiting = state.queue.filter((q) => q.hold && !q.resolved).map((q) => q.body.operation);
 	const data = await api("snapshot", { company: state.data.company, pending, versions, invoices, waiting });
+	if (data.user !== state.data.user || data.company !== state.data.company) throw new Error("identity");
 	for (const key of [
 		"orders",
 		"pos",
@@ -678,6 +679,7 @@ async function download(state) {
 		"taxes",
 		"fx",
 		"recent",
+		"timeline",
 		"collections",
 		"payables",
 		"inventory",
@@ -685,6 +687,12 @@ async function download(state) {
 		"cash_count",
 	]) {
 		if (Object.hasOwn(data, key)) continue;
+		if (key === "timeline" && !data.versions?.timeline) {
+			// A rolling upgrade or rollback may reach an older server. Never reuse a
+			// previous timeline when the server cannot attest its current version.
+			data.timeline = [];
+			continue;
+		}
 		if (!versions[key] || versions[key] !== data.versions?.[key] || !Object.hasOwn(state.data, key))
 			throw new Error("snapshot");
 		data[key] = state.data[key];
@@ -698,7 +706,7 @@ async function pulse() {
 		company: vault.state.data.company,
 		pending: queue.filter((q) => !q.invoice).length,
 		review: queue.filter((q) => q.review || q.blocked || q.hold).length,
-		version: 22,
+		version: 23,
 	});
 	return result.upgrade;
 }

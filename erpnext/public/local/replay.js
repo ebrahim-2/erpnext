@@ -2,6 +2,14 @@ import { dependency, request, setDependencies } from "./ledger.js";
 import { resolveBatchRefs } from "./tracking.js";
 import { resolveMasterRefs } from "./masters.js";
 
+// Older clients can save the version of a new section without keeping its contents.
+// Request that section in full on upgrade, even if its server version has not changed.
+export function snapshotVersions(data) {
+	return Object.fromEntries(
+		Object.entries(data.versions || {}).filter(([key]) => Object.hasOwn(data, key))
+	);
+}
+
 const taskMethods = {
 	order: "erpnext.selling.local_orders.record",
 	schedule: "erpnext.accounts.local_schedule.record",

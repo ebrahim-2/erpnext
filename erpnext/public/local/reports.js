@@ -1,3 +1,4 @@
+import { drawActivity } from "./timeline.js";
 import { outputActions } from "./printing.js";
 import { accountDelta, active, entries, money, titles, tradeAmount, units, withCurrency } from "./ledger.js";
 
@@ -22,7 +23,7 @@ const vouchers = {
 	"POS Invoice": "فاتورة نقطة بيع",
 };
 
-export function setupReports({ vault, currency, row, el }) {
+export function setupReports({ vault, currency, row, el, today }) {
 	const root = el("ledger");
 	root.replaceChildren();
 	function add(parent, tag, text = "") {
@@ -45,6 +46,8 @@ export function setupReports({ vault, currency, row, el }) {
 	view.add(new Option("ملخص اليوم", "day"));
 	view.add(new Option("أرصدة الحسابات", "balances"));
 	view.add(new Option("الصناديق والبنوك", "cash"));
+	view.add(new Option("سجل النشاط المالي", "timeline"));
+	view.add(new Option("توقعات التحصيل والسداد", "forecast"));
 	const account = field("الحساب", "select");
 	const date = field("التاريخ", "date");
 	const party = field("العميل أو المورّد", "search");
@@ -94,8 +97,32 @@ export function setupReports({ vault, currency, row, el }) {
 		const movements = view.value === "activity";
 		const cash = view.value === "cash";
 		view.parentElement.hidden = clear.hidden = false;
-		date.parentElement.hidden = party.parentElement.hidden = !movements;
-		account.parentElement.hidden = cash || view.value === "day";
+		const timeline = view.value === "timeline";
+		const forecast = view.value === "forecast";
+		date.parentElement.hidden = !(movements || timeline);
+		party.parentElement.hidden = !(movements || timeline || forecast);
+		party.parentElement.firstChild.textContent = timeline ? "بحث في النشاط" : "العميل أو المورّد";
+		party.placeholder = timeline ? "الطرف أو المستند أو الحالة" : "ابحث باسم الطرف أو رقمه";
+		account.parentElement.hidden = cash || view.value === "day" || timeline || forecast;
+		if (timeline || forecast) {
+			const day = forecast ? today() : date.value;
+			note.textContent = forecast
+				? "مواعيد استحقاق الفواتير المتاحة في " +
+				  day +
+				  " بعد الحركات المحلية. لا تعني تحصيلًا أو سدادًا فعليًا."
+				: "آخر ١٥ مستندًا لك من كل نوع عند المزامنة، مع التغييرات المتاحة وطلبات الموافقة والعمل المحلي.";
+			drawActivity({
+				state: vault.state,
+				output,
+				row,
+				add,
+				date: day,
+				query: party.value,
+				currency,
+				forecast,
+			});
+			return;
+		}
 		const fmt = (value) => money(value, books.precision);
 		const accounts = new Map(accountsOf(data).map((a) => [a.name, a]));
 		const costs = projectedCosts(vault.state);

@@ -101,6 +101,44 @@ function pair(parent) {
 	return p;
 }
 const short = (body) => body.operation.slice(0, 8);
+export function purchaseHistory({ data, queue }, item, supplier, day) {
+	if (!item?.name || !supplier || !data.books.permissions.purchase) return [];
+	const rows = [];
+	const reversed = new Set(queue.filter((q) => q.body.original && active(q)).map((q) => q.body.original));
+	// Pending prices are a reference only. A return or a reversal is never a new purchase.
+	for (let i = queue.length - 1; i >= 0; i--) {
+		const q = queue[i];
+		const b = q.body;
+		if (
+			b.kind !== "purchase" ||
+			b.original ||
+			b.task ||
+			!active(q) ||
+			q.invoice ||
+			reversed.has(b.operation) ||
+			b.actor !== data.user ||
+			b.company !== data.company ||
+			b.party !== supplier ||
+			(day && b.date > day)
+		)
+			continue;
+		for (const line of b.lines) {
+			if (line.code !== item.name) continue;
+			rows.push([
+				b.date,
+				line.unit === item.stock_uom ? item.unit || line.unit : line.unit,
+				line.rate,
+				b.currency,
+				true,
+			]);
+		}
+	}
+	for (const [vendor, date, unit, rate, code] of item.history || []) {
+		if (vendor === supplier && (!day || date <= day)) rows.push([date, unit, rate, code, false]);
+	}
+	return rows.sort((a, b) => b[0].localeCompare(a[0])).slice(0, 30);
+}
+
 export function setupPosting({
 	returns,
 	vault,
@@ -365,6 +403,8 @@ export function setupPosting({
 		button(panel, "إضافة سطر", append).dataset.addRow = "1";
 		return () => Array.from(rows.children, (r) => r.read());
 	}
+	let refreshPurchases;
+	const purchaseItems = () => new Map(directory().buy_items.map((row) => [row.name, row]));
 	function trade(sale, pos = false) {
 		const { defaults } = books();
 		const fx = vault.state.data.fx,
@@ -520,6 +560,23 @@ export function setupPosting({
 						: books().stock_account || "راجع حساب المخزون المستلم غير المفوتر."
 					: "";
 			};
+			if (!sale)
+				line.refreshHistory = (catalog) => {
+					for (const old of choices.querySelectorAll("[data-history]")) old.remove();
+					for (const [day, uom, value, code, pending] of purchaseHistory(
+						vault.state,
+						catalog.get(item.value),
+						party.value,
+						date.value
+					)) {
+						const title = pending ? "شراء بانتظار المزامنة" : "شراء سابق";
+						add(
+							choices,
+							"small",
+							title + " · " + day + " · " + withCurrency(value, label(code)) + " / " + uom
+						).dataset.history = "1";
+					}
+				};
 			let suggested = "";
 			function prices(reset = false) {
 				choices.replaceChildren();
@@ -552,15 +609,7 @@ export function setupPosting({
 						}
 					);
 				}
-				if (!sale)
-					for (const [vendor, day, uom, value, code] of current?.history || []) {
-						if (vendor === party.value)
-							add(
-								choices,
-								"small",
-								"شراء سابق · " + day + " · " + code + " " + value + " / " + uom
-							);
-					}
+				if (!sale) line.refreshHistory(purchaseItems());
 				const selected = record?.units?.find((u) => u.unit === item.dataset.pack);
 				let options =
 					sale && !foreign() ? priceOptions(current, party.value, date.value, selected?.unit) : [];
@@ -638,6 +687,13 @@ export function setupPosting({
 			});
 		}
 		append();
+		// A background sync can accept an invoice while another one is being edited.
+		// Refresh only the references, preserving quantities, pack selections and typed rates.
+		if (!sale)
+			refreshPurchases = () => {
+				const catalog = purchaseItems();
+				for (const line of rows.children) line.refreshHistory(catalog);
+			};
 		const updatePrices = () => {
 			for (const line of rows.children) line.prices();
 			estimate();
@@ -769,6 +825,7 @@ export function setupPosting({
 		candidate,
 		reviewedRule;
 	function build() {
+		refreshPurchases = null;
 		date.onchange = null;
 		panel.replaceChildren();
 		el("inputError").textContent = el("estimate").textContent = "";
@@ -1181,6 +1238,7 @@ export function setupPosting({
 			);
 			if (!restored) notice("تغيّرت بعض الخيارات. راجع بيانات العملية قبل الترحيل.");
 		}
+		refreshPurchases?.();
 		directoryVersion = version;
 		date.min = data.from_date;
 		date.max = today() < data.to_date ? today() : data.to_date;

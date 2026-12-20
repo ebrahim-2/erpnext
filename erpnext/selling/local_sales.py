@@ -92,6 +92,7 @@ def snapshot(
 		local_schedule,
 		local_settlement,
 		local_taxes,
+		local_timeline,
 	)
 	from erpnext.accounts.local_balances import get_books
 	from erpnext.accounts.page.business_day.business_day import get_overview
@@ -100,6 +101,7 @@ def snapshot(
 
 	check_profile()
 	_profile_access()
+	frappe.local.response_headers["Cache-Control"] = "private, no-store"
 	can_read_sales = frappe.has_permission(INVOICE) and frappe.has_permission("Customer")
 	currency = _company(company).default_currency
 	customers = (
@@ -175,6 +177,7 @@ def snapshot(
 		"customers": customers[:5000],
 		"items": items[:10000],
 		"recent": recent,
+		"timeline": local_timeline.snapshot(company, currency) if books["can_read_ledger"] else [],
 		"limited": len(customers) > 5000 or len(items) > 10000,
 	}
 	data["orders"] = local_orders.snapshot(company) if books["can_read_ledger"] else []
@@ -207,6 +210,7 @@ def _compact(data, versions):
 		"settlement",
 		"approvals",
 		"recent",
+		"timeline",
 		"collections",
 		"payables",
 		"inventory",

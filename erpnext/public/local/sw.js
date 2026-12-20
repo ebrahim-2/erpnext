@@ -1,6 +1,6 @@
 // Only public, versioned application files. Never cache Desk HTML or API responses.
 const prefix = "erpnext-local-sales-";
-const cacheName = prefix + "22";
+const cacheName = prefix + "23";
 const files = [
 	"index.html",
 	"sales.css",
@@ -19,6 +19,7 @@ const files = [
 	"tracking.js",
 	"posting.js",
 	"reports.js",
+	"timeline.js",
 	"debts.js",
 	"vault.js",
 	"inventory.js",

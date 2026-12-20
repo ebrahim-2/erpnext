@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { replayPending } from "../../public/local/replay.js";
+import { replayPending, snapshotVersions } from "../../public/local/replay.js";
 
 const user = "clerk@example.test";
 const company = "Test Company";
@@ -292,4 +292,13 @@ test("competing cashiers retry the same operation and keep prolonged contention 
   ]);
   assert.equal(vault.state.queue[0].invoice, ack(first).name);
   assert.ok(!vault.state.queue[1].invoice && !vault.state.queue[1].review);
+});
+
+test("old profiles download missing sections on upgrade without losing cached empty sections", () => {
+  const versions = { timeline: "t1", books: "b1", approvals: "a1" };
+  const profile = { versions, books: {}, approvals: [] };
+  assert.deepEqual(snapshotVersions(profile), { books: "b1", approvals: "a1" });
+  assert.equal(versions.timeline, "t1");
+  assert.deepEqual(snapshotVersions({ ...profile, timeline: [] }), versions);
+  assert.deepEqual(snapshotVersions({}), {});
 });

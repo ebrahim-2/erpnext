@@ -8,6 +8,7 @@ must check the actual transaction again whenever the device reconnects.
 from decimal import Decimal
 
 import frappe
+from frappe import _
 from frappe.model import get_permitted_fields
 from frappe.model.workflow import get_workflow_name
 from frappe.query_builder import Order
@@ -341,6 +342,8 @@ def get_books(company: str):
 			{"has_variants": 0, "is_purchase_item": 1, "is_fixed_asset": 0},
 			10000,
 		)
+		for item in buy_items:
+			item["unit"] = _(item.stock_uom)
 		_purchase_history(company, suppliers, buy_items)
 
 	return {
@@ -421,4 +424,4 @@ def _purchase_history(company, suppliers, items):
 		inv = by_invoice[row.parent]
 		history = by_item[row.item_code].setdefault("history", [])
 		if len(history) < 30:
-			history.append([inv.supplier, str(inv.posting_date), row.uom, str(row.rate), inv.currency])
+			history.append([inv.supplier, str(inv.posting_date), _(row.uom), str(row.rate), inv.currency])
