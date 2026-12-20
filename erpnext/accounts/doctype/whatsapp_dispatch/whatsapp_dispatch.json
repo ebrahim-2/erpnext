@@ -1,0 +1,120 @@
+{
+ "doctype": "DocType",
+ "name": "WhatsApp Dispatch",
+ "module": "Accounts",
+ "autoname": "prompt",
+ "engine": "InnoDB",
+ "creation": "2026-12-20 10:00:00.000000",
+ "modified": "2026-12-20 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "track_changes": 1,
+ "field_order": [
+  "company",
+  "customer",
+  "voucher_type",
+  "voucher",
+  "event",
+  "scheduled_date",
+  "status",
+  "consent_revision",
+  "requested_by",
+  "provider_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "label": "الشركة",
+   "fieldtype": "Link",
+   "options": "Company",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer",
+   "label": "العميل",
+   "fieldtype": "Link",
+   "options": "Customer",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "voucher_type",
+   "label": "نوع المستند",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "voucher",
+   "label": "المستند",
+   "fieldtype": "Dynamic Link",
+   "options": "voucher_type",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "event",
+   "label": "الرسالة",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "scheduled_date",
+   "label": "تاريخ الإرسال",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "label": "الحالة",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "consent_revision",
+   "label": "نسخة الموافقة",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_by",
+   "label": "المستخدم",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "provider_id",
+   "label": "مرجع واتساب",
+   "fieldtype": "Data",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

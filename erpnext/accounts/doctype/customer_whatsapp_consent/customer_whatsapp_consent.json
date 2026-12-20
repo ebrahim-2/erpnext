@@ -1,0 +1,99 @@
+{
+ "doctype": "DocType",
+ "name": "Customer WhatsApp Consent",
+ "module": "Accounts",
+ "autoname": "hash",
+ "engine": "InnoDB",
+ "creation": "2026-12-20 10:00:00.000000",
+ "modified": "2026-12-20 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "track_changes": 1,
+ "field_order": [
+  "company",
+  "customer",
+  "phone",
+  "enabled",
+  "invoice",
+  "receipt",
+  "due",
+  "evidence"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "label": "الشركة",
+   "fieldtype": "Link",
+   "options": "Company",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "customer",
+   "label": "العميل",
+   "fieldtype": "Link",
+   "options": "Customer",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "phone",
+   "label": "رقم واتساب بمفتاح الدولة",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "enabled",
+   "label": "وافق العميل على الرسائل المحددة",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "invoice",
+   "label": "فواتير البيع",
+   "fieldtype": "Check",
+   "default": "0"
+  },
+  {
+   "fieldname": "receipt",
+   "label": "سندات القبض",
+   "fieldtype": "Check",
+   "default": "0"
+  },
+  {
+   "fieldname": "due",
+   "label": "تذكير في تاريخ الاستحقاق",
+   "fieldtype": "Check",
+   "default": "0"
+  },
+  {
+   "fieldname": "evidence",
+   "label": "مرجع الموافقة وتاريخها",
+   "fieldtype": "Small Text",
+   "no_copy": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

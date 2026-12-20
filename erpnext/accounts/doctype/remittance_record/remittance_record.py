@@ -307,7 +307,17 @@ def _fee_details(company, journals):
 
 @frappe.whitelist()
 def reconcile_network(
-	company: str, network: str, from_date: str, to_date: str, statement: str = "", balances: str = ""
+	company: str,
+	network: str,
+	from_date: str,
+	to_date: str,
+	statement: str = "",
+	balances: str = "",
+	workbook: str = "",
+	columns: str = "",
+	incoming: str = "واردة",
+	outgoing: str = "صادرة",
+	use_feed: int = 0,
 ):
 	"""Compare network activity with readable, submitted payment and expense vouchers."""
 	from erpnext.accounts.local_balances import _can_read
@@ -339,6 +349,14 @@ def reconcile_network(
 		or not 0 <= (getdate(to_date) - getdate(from_date)).days <= 365
 	):
 		frappe.throw(_("اختر شبكة وفترة لا تتجاوز سنة."))
+	from erpnext.accounts.remittance_statements import fetch_statement, mapped_statement
+
+	if use_feed:
+		if statement or workbook:
+			frappe.throw(_("اختر مصدرًا واحدًا للكشف."))
+		statement = fetch_statement(company, network.strip(), from_date, to_date)
+	elif workbook or (statement and (columns or incoming != "واردة" or outgoing != "صادرة")):
+		statement = mapped_statement(statement, workbook, columns, incoming, outgoing)
 	rows = frappe.get_list(
 		RECORD,
 		filters={"company": company, "posting_date": ["between", [from_date, to_date]]},

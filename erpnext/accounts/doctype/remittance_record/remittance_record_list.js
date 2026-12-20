@@ -66,7 +66,21 @@ function reconcileNetwork() {
 			fieldname: "statement_file",
 			fieldtype: "HTML",
 			options:
-				'<label>كشف الشبكة الاختياري CSV<input type="file" accept=".csv"></label><p>رقم الحوالة,النوع,العملة,المبلغ,عملة العمولة,العمولة</p>',
+				'<label>كشف الشبكة الاختياري CSV أو XLSX<input type="file" accept=".csv,.xlsx"></label><p>اختر ورقة واحدة بأرقام حوالات نصية دون صيغ. أدخل أسماء أعمدة الملف بترتيب رقم الحوالة، النوع، العملة، المبلغ، ثم عملة العمولة والعمولة إن وُجدتا. افصل الأسماء بفاصلة إنجليزية.</p>',
+		},
+		{
+			fieldname: "columns",
+			fieldtype: "Small Text",
+			label: "عناوين الأعمدة في الملف",
+			default: "رقم الحوالة,النوع,العملة,المبلغ,عملة العمولة,العمولة",
+		},
+		{ fieldname: "incoming", fieldtype: "Data", label: "قيمة النوع الوارد في الملف", default: "واردة" },
+		{ fieldname: "outgoing", fieldtype: "Data", label: "قيمة النوع الصادر في الملف", default: "صادرة" },
+		{
+			fieldname: "use_feed",
+			fieldtype: "Check",
+			label: "جلب كشف للقراءة فقط من الشبكة المهيأة بدل الملف",
+			hidden: !["Accounts Manager", "System Manager"].some((role) => frappe.user.has_role(role)),
 		},
 		{
 			fieldname: "balances",
@@ -86,12 +100,26 @@ function reconcileNetwork() {
 			if (file) {
 				if (!file.size || file.size > 2000000)
 					return frappe.msgprint("اختر كشفًا غير فارغ حتى مليوني بايت.");
-				values.statement = await file.text();
+				if (values.use_feed) return frappe.msgprint("اختر مصدرًا واحدًا للكشف.");
+				if (/\.xlsx$/i.test(file.name)) {
+					const bytes = new Uint8Array(await file.arrayBuffer());
+					let binary = "";
+					for (let i = 0; i < bytes.length; i += 32768)
+						binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+					values.workbook = btoa(binary);
+				} else if (/\.csv$/i.test(file.name)) values.statement = await file.text();
+				else return frappe.msgprint("اختر ملف CSV أو XLSX.");
 			}
-			const result = await frappe.xcall(
-				"erpnext.accounts.doctype.remittance_record.remittance_record.reconcile_network",
-				values
-			);
+			let result;
+			try {
+				result = await frappe.xcall(
+					"erpnext.accounts.doctype.remittance_record.remittance_record.reconcile_network",
+					values
+				);
+			} catch {
+				// The request handler already displays permission and validation failures.
+				return;
+			}
 			out.empty();
 			const add = (text) => $("<p>").text(text).appendTo(out);
 			add("حسب تاريخ تسجيل الحوالة وصلاحياتك. قارن المبالغ بكشف الشبكة. العمولة مستقلة.");

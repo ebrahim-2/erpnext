@@ -331,6 +331,7 @@ doc_events = {
 	"Sales Invoice": {
 		"on_submit": [
 			"erpnext.regional.italy.utils.sales_invoice_on_submit",
+			"erpnext.accounts.yemen_messaging.queue_notice",
 		],
 		"on_cancel": [
 			"erpnext.regional.italy.utils.sales_invoice_on_cancel",
@@ -344,6 +345,7 @@ doc_events = {
 		],
 	},
 	"Payment Entry": {
+		"on_submit": "erpnext.accounts.yemen_messaging.queue_notice",
 		"on_trash": "erpnext.regional.check_deletion_permission",
 	},
 	"Company": {
@@ -406,6 +408,7 @@ auto_cancel_exempted_doctypes = [
 scheduler_events = {
 	"cron": {
 		"0/15 * * * *": [
+			"erpnext.accounts.yemen_messaging.flush",
 			"erpnext.manufacturing.doctype.bom_update_log.bom_update_log.resume_bom_cost_update_jobs",
 			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.run_parallel_reposting",
 		],
