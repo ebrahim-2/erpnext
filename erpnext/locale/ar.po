@@ -84091,3 +84091,463 @@ msgstr "بصمة بيانات العملية"
 
 msgid "WhatsApp Dispatch"
 msgstr "سجل إرسال واتساب"
+
+msgid "A new Work Order for {0}."
+msgstr "أمر عمل جديد للصنف {0}."
+
+msgid ""
+"A submitted process design cannot be changed. Make a new revision to change "
+"it."
+msgstr ""
+"لا يمكن تعديل تصميم العملية بعد اعتماده. أنشئ نسخة جديدة لإجراء التعديلات."
+
+msgid "Add Routing"
+msgstr "إضافة مسار تصنيع"
+
+msgid "Add Secondary Item"
+msgstr "إضافة صنف ثانوي"
+
+msgid ""
+"Add the operations in the Operations table above. Their materials show here."
+msgstr "أضف العمليات في جدول العمليات أعلاه لتظهر موادها هنا."
+
+msgid "Against: {0} {1}"
+msgstr "مقابل {0} {1}"
+
+msgid ""
+"Assemblies {0} and {1} are mapped to item {2} but have different operations,"
+" secondary items or process loss."
+msgstr ""
+"التجميعتان {0} و{1} مرتبطتان بالصنف {2}، لكنهما تختلفان في العمليات أو "
+"الأصناف الثانوية أو فاقد التصنيع."
+
+msgid "Assembly"
+msgstr "تجميعة"
+
+msgid "Attachment Print Format"
+msgstr "تنسيق طباعة المرفق"
+
+msgid "BOM Creator Secondary Item"
+msgstr "صنف ثانوي في أداة إعداد قائمة المواد"
+
+msgid "Bank Account {0} is not a bank account of Company {1}"
+msgstr "الحساب البنكي {0} لا يخص شركة {1}."
+
+msgid "Bank Account {0} is not a bank account of {1} {2}"
+msgstr "الحساب البنكي {0} لا يخص {1} {2}."
+
+msgid "Bank details cleared, as a payment gateway is selected"
+msgstr "مُسحت بيانات البنك بعد اختيار بوابة الدفع."
+
+msgid ""
+"Charges the customer automatically every billing period. Untick to collect "
+"only this payment. Works with Stripe."
+msgstr ""
+"يُخصم المبلغ تلقائيًا من العميل في كل دورة فوترة عبر سترايب. أزل علامة "
+"الاختيار لتحصيل هذه الدفعة فقط."
+
+msgid "Choose One Payment Route"
+msgstr "اختر طريقة دفع واحدة"
+
+msgid ""
+"Clear Parallel on the last operation. It runs on its own, after all other "
+"operations."
+msgstr ""
+"ألغِ التوازي في العملية الأخيرة. يجب أن تبدأ وحدها بعد انتهاء جميع العمليات "
+"الأخرى."
+
+msgid "Dear {0},"
+msgstr "مرحبًا {0}،"
+
+msgid "Email queued"
+msgstr "أُضيفت الرسالة إلى قائمة الإرسال"
+
+msgid ""
+"For one unit of the assembly in a discrete design. For the Finished Good "
+"Quantity in a process design."
+msgstr ""
+"في التصنيع المنفصل، تُحدّد الكمية لوحدة واحدة من التجميعة. في التصنيع "
+"بالعمليات، تُحدّد لكمية المنتج النهائي كاملة."
+
+msgid "Formula and Materials"
+msgstr "التركيبة والمواد"
+
+msgid "Free"
+msgstr "متاحة"
+
+msgid ""
+"Free machines of the same type: {0}. Select one in Machine and start again."
+msgstr ""
+"الآلات المتاحة من النوع نفسه هي {0}. اختر إحداها في حقل الآلة ثم ابدأ من "
+"جديد."
+
+msgid "Gateway details cleared, as a bank account is selected"
+msgstr "مُسحت بيانات بوابة الدفع بعد اختيار حساب بنكي."
+
+msgid "Grand Total: {0}"
+msgstr "الإجمالي النهائي {0}"
+
+msgid "Interest From"
+msgstr "تاريخ بدء احتساب الفائدة"
+
+msgid ""
+"Interest is charged from this date: the due date, or the date of the latest "
+"earlier dunning that has been paid"
+msgstr ""
+"تُحتسب الفائدة من تاريخ الاستحقاق أو من تاريخ آخر إنذار بالدفع جرى سداده."
+
+msgid "Invalid Cost Allocation"
+msgstr "توزيع التكلفة غير صحيح"
+
+msgid "Invalid Payment Request"
+msgstr "طلب دفع غير صالح"
+
+msgid "Invalid Process Loss"
+msgstr "فاقد الإنتاج غير صحيح"
+
+msgid "Invalid Secondary Item"
+msgstr "صنف ثانوي غير صالح"
+
+msgid "Its operations are added after the operations of {0}."
+msgstr "تُضاف عملياته بعد عمليات {0}."
+
+msgid "Its operations are added to the Operations table."
+msgstr "تُضاف عملياته إلى جدول العمليات."
+
+msgid ""
+"Layout of the invoice or order PDF attached to the email. Leave empty to use"
+" its default print format."
+msgstr ""
+"تنسيق ملف الفاتورة أو الطلب المرفق بالبريد الإلكتروني. اترك الحقل فارغًا "
+"لاستخدام تنسيق الطباعة الافتراضي."
+
+msgid "Loses {0} {1} to the yield"
+msgstr "الفاقد من الإنتاج {0} {1}"
+
+msgid "Make Payment"
+msgstr "ادفع الآن"
+
+msgid "No outgoing Email Account is set up."
+msgstr "لم يُضبط حساب لإرسال البريد الإلكتروني."
+
+msgid "No workstation"
+msgstr "لم تُحدّد محطة العمل"
+
+msgid ""
+"Node of the assembly whose BOM makes this item. 0 means the finished good."
+msgstr ""
+"رقم التجميعة التي يُنتج هذا الصنف وفق قائمة موادها. يشير الصفر إلى المنتج "
+"النهائي."
+
+msgid "Online payment isn't available for this order. Please contact {0}."
+msgstr "الدفع الإلكتروني غير متاح لهذا الطلب. يرجى التواصل مع {0}."
+
+msgid "Only an unpaid phone request can be sent again."
+msgstr ""
+"يمكن إعادة إرسال طلب الدفع عبر الهاتف فقط إذا كان المبلغ لا يزال مستحقًا."
+
+msgid "Only {0} sets of packing material are available to the line"
+msgstr "لا يتوفر لخط الإنتاج سوى {0} مجموعة من مواد التعبئة."
+
+msgid "Operation {0}"
+msgstr "العملية {0}"
+
+msgid "Output Quantity per Unit"
+msgstr "كمية الإنتاج لكل وحدة"
+
+msgid "Outstanding Amount: {0}"
+msgstr "المبلغ المستحق {0}"
+
+msgid "Packing Materials"
+msgstr "مواد التعبئة والتغليف"
+
+msgid "Parallel Operation"
+msgstr "عملية متوازية"
+
+msgid "Passes to the next operation"
+msgstr "ينتقل إلى العملية التالية"
+
+msgid "Payment Details Missing"
+msgstr "بيانات الدفع ناقصة"
+
+msgid "Payment Email Not Sent"
+msgstr "تعذّر إرسال رسالة الدفع"
+
+msgid "Payment Not Available"
+msgstr "الدفع غير متاح"
+
+msgid "Payment Not Recorded"
+msgstr "لم تُسجّل الدفعة"
+
+msgid "Payment prompt sent to {0}"
+msgstr "أُرسل إشعار الدفع إلى {0}"
+
+msgid "Payments are already created for Supplier {0}"
+msgstr "سبق إنشاء دفعات للمورّد {0}."
+
+msgid "Phone Number Required"
+msgstr "رقم الهاتف مطلوب"
+
+msgid "Please pay {0} for {1} {2} online using the link below."
+msgstr "يرجى سداد {0} مقابل {1} {2} عبر الرابط أدناه."
+
+msgid ""
+"Please quote {0} as the payment reference, so we can match your payment."
+msgstr "يرجى كتابة {0} في مرجع التحويل لنتمكن من مطابقة دفعتك."
+
+msgid "Please transfer {0} for {1} {2} to the bank account below."
+msgstr "يرجى تحويل {0} مقابل {1} {2} إلى الحساب البنكي أدناه."
+
+msgid "Process Loss {0}%"
+msgstr "فاقد الإنتاج {0}٪"
+
+msgid "Prompt Still Open"
+msgstr "إشعار الدفع لا يزال قيد الانتظار"
+
+msgid "Quantity and cost are for the Finished Good Quantity."
+msgstr "الكمية والتكلفة تخصّان كامل كمية المنتج النهائي."
+
+msgid "Quantity and cost are per unit of the assembly."
+msgstr "الكمية والتكلفة تخصّان وحدة واحدة من التجميعة."
+
+msgid ""
+"Remove {0} from the materials of {1}. It is already a packing material of "
+"{2}."
+msgstr "احذف {0} من مواد {1}، فهو مُدرج مسبقًا ضمن مواد تغليف {2}."
+
+msgid ""
+"Remove {0} from the materials of {1}. It is made by {2}, which passes it to "
+"the next operation."
+msgstr "احذف {0} من مواد {1}، فالعملية {2} تنتجه وتسلّمه للعملية التالية."
+
+msgid ""
+"Remove {0} from the materials of {1}. It is the finished good of this "
+"design."
+msgstr "احذف {0} من مواد {1}، فهو المنتج النهائي لهذا التصميم."
+
+msgid "Routing {0} has no operations."
+msgstr "مسار التصنيع {0} لا يتضمن أي عمليات."
+
+msgid "Row #{0} of the Payment Schedule in {1} {2} is already paid"
+msgstr "سُدّد المبلغ في الصف رقم {0} من جدول الدفع في {1} {2}."
+
+msgid ""
+"Row #{0}: Payment Request {1} is not made against {2} {3} or an order it was"
+" billed from."
+msgstr ""
+"في الصف رقم {0}، طلب الدفع {1} غير مرتبط بالمستند {2} {3} أو بأيّ طلب صدرت "
+"الفاتورة منه."
+
+msgid ""
+"Runs at the same time as the operation above it. The next operation starts "
+"when both finish. The first operation of an assembly cannot be parallel."
+msgstr ""
+"تُنفّذ هذه العملية بالتوازي مع العملية السابقة. تبدأ العملية التالية بعد "
+"انتهائهما معًا. لا يمكن تشغيل أول عملية في التجميعة بالتوازي."
+
+msgid "Save your changes with Update first, then send."
+msgstr "احفظ التعديلات بالضغط على «تحديث» أولًا، ثم أرسل الرسالة."
+
+msgid "Secondary Items row #{0}"
+msgstr "الصف رقم {0} في جدول الأصناف الثانوية"
+
+msgid "Select either a Bank Account or a Payment Gateway, not both."
+msgstr "اختر حسابًا بنكيًا أو بوابة دفع. لا يمكن الجمع بينهما."
+
+msgid ""
+"Select the company Bank Account the customer pays into, or the Payment "
+"Gateway they pay through."
+msgstr ""
+"اختر الحساب البنكي للشركة الذي سيحوّل العميل المبلغ إليه، أو بوابة الدفع "
+"التي سيستخدمها."
+
+msgid "Select the company Bank Account the customer pays into."
+msgstr "اختر حساب الشركة البنكي الذي يستقبل دفعات العميل."
+
+msgid "Select the company Bank Account the customer should pay into."
+msgstr "اختر حساب الشركة البنكي الذي سيدفع إليه العميل."
+
+msgid "Send Payment Email"
+msgstr "إرسال طلب الدفع بالبريد الإلكتروني"
+
+msgid "Send Payment Prompt"
+msgstr "إرسال إشعار الدفع"
+
+msgid "Set Process Loss"
+msgstr "تحديد فاقد الإنتاج"
+
+msgid "Set the Bank Account No or IBAN on Bank Account {0}."
+msgstr "أدخل رقم الحساب أو رقم الآيبان في الحساب البنكي {0}."
+
+msgid "Set the Phone Number the payment prompt is sent to."
+msgstr "أدخل رقم الهاتف الذي سيصله إشعار الدفع."
+
+msgid ""
+"Share of the assembly quantity that is lost in production. It is set on the "
+"BOM of the assembly."
+msgstr ""
+"نسبة الفاقد من كمية التجميعة أثناء الإنتاج. تُحدّد في قائمة مواد التجميعة."
+
+msgid ""
+"Share of the finished good quantity that is lost in production. It is set on"
+" the BOM of the finished good. Set the process loss of an assembly from its "
+"row in the design."
+msgstr ""
+"نسبة الفاقد من كمية المنتج النهائي أثناء الإنتاج. تُحدّد في قائمة مواد "
+"المنتج النهائي. لتحديد فاقد إحدى التجميعات، استخدم صفّها في التصميم."
+
+msgid ""
+"Share of the quantity of {0} that is lost in production. It is set on its "
+"BOM."
+msgstr "نسبة الفاقد من كمية {0} أثناء التصنيع. تُحدّد في قائمة مواد الصنف."
+
+msgid ""
+"Submit without emailing the customer. The email can be sent later from the "
+"form."
+msgstr ""
+"اعتمد طلب الدفع دون إرسال بريد إلكتروني للعميل. يمكنك إرسال الرسالة لاحقًا "
+"من النموذج."
+
+msgid "Supplier Bank Account"
+msgstr "الحساب البنكي للمورّد"
+
+msgid "The Process Loss % of {0} must be less than 100."
+msgstr "يجب أن تقل نسبة فاقد الإنتاج للصنف {0} عن 100٪."
+
+msgid ""
+"The assembly whose BOM has this row. Expand an assembly in the design to add"
+" rows to it."
+msgstr ""
+"التجميعة التي يخصّها هذا الصف في قائمة المواد. وسّع التجميعة في التصميم "
+"لإضافة صفوف إليها."
+
+msgid ""
+"The customer can still answer the last prompt. Try again {0} minutes after "
+"it was sent."
+msgstr ""
+"لا يزال بإمكان العميل الرد على طلب الدفع الأخير. أعد المحاولة بعد مرور {0} "
+"دقيقة على إرساله."
+
+msgid "The customer had already paid. The payment is now recorded."
+msgstr "سبق أن دفع العميل المبلغ، وسُجّلت الدفعة الآن."
+
+msgid "The customer has already paid this request in full."
+msgstr "سبق أن سدّد العميل كامل مبلغ هذا الطلب."
+
+msgid ""
+"The customer has already paid {0} of this request by phone, but it is not "
+"recorded yet. Record it before cancelling, or they could be asked to pay it "
+"again."
+msgstr ""
+"دفع العميل {0} من قيمة هذا الطلب عبر الهاتف، ولم تُسجّل الدفعة بعد. سجّلها "
+"قبل الإلغاء حتى لا يُطلب منه دفعها مرة أخرى."
+
+msgid ""
+"The delivery date comes from the items. To change it, open the order and "
+"update its items."
+msgstr "يتحدد تاريخ التسليم حسب الأصناف. لتغييره افتح الطلب وعدّل أصنافه."
+
+msgid "The formula makes {0} {1} for {2} {3}."
+msgstr "تنتج التركيبة {0} {1} لصنع {2} {3}."
+
+msgid ""
+"The item this operation makes. The last operation makes the finished good. "
+"With Skip Semi-Finished Goods, the other operations make no item."
+msgstr ""
+"الصنف الذي تنتجه هذه العملية. تُنتج العملية الأخيرة المنتج النهائي. عند "
+"تفعيل «تخطّي المنتجات نصف المصنّعة» لا تُنتج العمليات الأخرى أصنافًا مستقلة."
+
+msgid "The machine of {0} can be changed only before it starts"
+msgstr "يمكن تغيير آلة {0} قبل بدء العملية فقط."
+
+msgid "The message is empty."
+msgstr "محتوى الرسالة فارغ."
+
+msgid "The payment email was not sent. {0}"
+msgstr "تعذّر إرسال رسالة الدفع بالبريد الإلكتروني. {0}"
+
+msgid "The payment gateway gave no payment link."
+msgstr "لم تُرسل بوابة الدفع رابطًا للسداد."
+
+msgid ""
+"The process loss of {0} is {1}, but its unit of measure takes only whole "
+"numbers."
+msgstr "فاقد الإنتاج للصنف {0} هو {1}، ووحدة قياسه تقبل أعدادًا صحيحة فقط."
+
+msgid ""
+"The secondary items of {0} take {1}% of the cost. It cannot be more than "
+"100%."
+msgstr ""
+"تبلغ حصة الأصناف الثانوية في {0} من التكلفة {1}٪، ولا يمكن أن تتجاوز 100٪."
+
+msgid "The subject is empty."
+msgstr "موضوع الرسالة فارغ."
+
+msgid ""
+"These operations run at the same time. The next operation starts when all of"
+" them finish."
+msgstr ""
+"تُنفّذ هذه العمليات في الوقت نفسه. تبدأ العملية التالية بعد اكتمالها جميعًا."
+
+msgid ""
+"Valuation Rate and Manual value this item on its own and deduct that cost "
+"from the raw material cost. % of Component Cost gives this item a share of "
+"the remaining raw material cost."
+msgstr ""
+"يُحدّد خيارا «سعر التقييم» و«يدوي» تكلفة الصنف بشكل مستقل وتُخصم من تكلفة "
+"المواد الخام. أما خيار «نسبة من تكلفة المكوّن» فيخصّص للصنف حصة من تكلفة "
+"المواد الخام المتبقية."
+
+msgid "What this operation makes for the Finished Good Quantity."
+msgstr "ما تنتجه هذه العملية لتصنيع الكمية المحددة من المنتج النهائي."
+
+msgid "Yield {0}%"
+msgstr "نسبة المردود {0}٪"
+
+msgid "You don't have permission to email this Payment Request."
+msgstr "لا تملك صلاحية إرسال طلب الدفع هذا بالبريد الإلكتروني."
+
+msgid "operation {0}"
+msgstr "العملية {0}"
+
+msgid "sent a payment prompt for {0} to {1}"
+msgstr "أرسل إشعار دفع بمبلغ {0} إلى {1}"
+
+msgid "{0} cannot do {1}. Select a machine of the same Workstation Type."
+msgstr ""
+"لا تستطيع الآلة {0} تنفيذ العملية {1}. اختر آلة من نوع محطة العمل نفسه."
+
+msgid "{0} has an invalid email address."
+msgstr "عنوان البريد الإلكتروني الخاص بـ {0} غير صحيح."
+
+msgid ""
+"{0} is busy with another batch. Select a free machine, or start when it is "
+"free."
+msgstr "الآلة {0} مشغولة بدفعة أخرى. اختر آلة متاحة أو انتظر حتى تنتهي."
+
+msgid "{0} is busy with another batch. Start this operation when it is free."
+msgstr "الآلة {0} مشغولة بدفعة أخرى. ابدأ هذه العملية عندما تتاح الآلة."
+
+msgid ""
+"{0}: clear Parallel Operation on the last operation. It runs on its own, "
+"after all other operations."
+msgstr ""
+"في {0}، ألغِ خيار العملية المتوازية في آخر عملية، فهي تُنفّذ وحدها بعد "
+"اكتمال بقية العمليات."
+
+msgid "{0}: set the quantity of {1}."
+msgstr "في {0}، حدّد كمية {1}."
+
+msgid "{0}: the Process Loss % must be less than 100."
+msgstr "في {0}، يجب أن تقل نسبة فاقد الإنتاج عن 100٪."
+
+msgid "{0}: the item made by the BOM cannot be its own secondary item."
+msgstr ""
+"في {0}، لا يمكن إدراج الصنف الذي تنتجه قائمة المواد نفسها ضمن الأصناف "
+"الثانوية."
+
+msgid "{0}: {1} is already a {2} of this BOM."
+msgstr "في {0}، الصنف {1} مسجّل مسبقًا ضمن فئة «{2}» في قائمة المواد هذه."
+
+msgid "{0}: {1} is not made by a BOM of this design."
+msgstr "في {0}، لا تُنتج أي قائمة مواد في هذا التصميم الصنف {1}."
