@@ -305,17 +305,17 @@ msgstr "من تاريخ (مطلوب)"
 
 #: erpnext/stock/doctype/item/item.py:553
 msgid "'Has Serial No' cannot be 'Yes' for non-stock item"
-msgstr "لا يمكن أن يكون 'Has Serial No' مساويًا لـ 'Yes' لصنف غير مخزني"
+msgstr "لا يمكن تفعيل الرقم التسلسلي لصنف لا يُخزّن."
 
 #: erpnext/stock/doctype/quality_inspection/quality_inspection.py:207
 #, python-brace-format
 msgid "'Inspection Required before Delivery' is disabled for the item {0}, no need to create the QI"
-msgstr "تم تعطيل 'Inspection Required before Delivery' للصنف {0}، ولا حاجة لإنشاء فحص الجودة"
+msgstr "فحص الجودة قبل التسليم غير مطلوب للصنف {0}. لا حاجة إلى إنشاء فحص."
 
 #: erpnext/stock/doctype/quality_inspection/quality_inspection.py:198
 #, python-brace-format
 msgid "'Inspection Required before Purchase' is disabled for the item {0}, no need to create the QI"
-msgstr "تم تعطيل 'Inspection Required before Purchase' للصنف {0}، ولا حاجة لإنشاء فحص الجودة"
+msgstr "فحص الجودة قبل الشراء غير مطلوب للصنف {0}. لا حاجة إلى إنشاء فحص."
 
 #: erpnext/stock/report/stock_ledger/stock_ledger.py:662
 #: erpnext/stock/report/stock_ledger/stock_ledger.py:740
@@ -2533,7 +2533,7 @@ msgstr "الحساب {0}: لا يمكنك جعله حساب رئيسي"
 #: erpnext/accounts/services/gl_validator.py:94
 #, python-brace-format
 msgid "Account: <b>{0}</b> is capital Work in progress and can not be updated by Journal Entry"
-msgstr "الحساب: <b>{0}</b> عبارة &quot;Capital work&quot; قيد التقدم ولا يمكن تحديثها بواسطة &quot;إدخال دفتر اليومية&quot;"
+msgstr "الحساب <b>{0}</b> مخصّص للأصول قيد الإنشاء ولا يمكن تعديله بقيد يومية."
 
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:430
 #, python-brace-format
@@ -6541,7 +6541,7 @@ msgstr "ينطبق خصم السداد المبكر في تاريخ المرجع
 #. Request' (Check) field in DocType 'Stock Settings'
 #: erpnext/stock/doctype/stock_settings/stock_settings.json:187
 msgid "An email will be sent to notify the User with the role 'Purchase Manager' when an automatic Material Request is created."
-msgstr "سيتم إرسال بريد إلكتروني لإخطار المستخدم ذي الدور 'Purchase Manager' عند إنشاء طلب مواد تلقائي."
+msgstr "يتلقى مدير المشتريات إشعارًا بالبريد عند إنشاء طلب مواد تلقائيًا."
 
 #: erpnext/setup/doctype/employee_group/employee_group.py:28
 msgid "An employee can only appear once in an Employee Group"
@@ -13552,7 +13552,7 @@ msgstr "تحقق من الصف {0} للحساب {1}: الطرف مسموح به 
 #. Description of the 'Must be Whole Number' (Check) field in DocType 'UOM'
 #: erpnext/setup/doctype/uom/uom.json:35
 msgid "Check this to disallow fractions. (for Nos)"
-msgstr "حدد هذا الخيار لعدم السماح بالكسور مع الارقام (for Nos)"
+msgstr "فعّل هذا الخيار لمنع إدخال كسور من الوحدة، مثل القطعة."
 
 #. Title of an Onboarding Step
 #: erpnext/buying/onboarding_step/view_accounts_payable/view_accounts_payable.json:22
@@ -24424,7 +24424,7 @@ msgstr "تعذّر إعادة ترحيل تقييم الصنف"
 #: erpnext/assets/doctype/asset_depreciation_schedule/deppreciation_schedule_controller.py:221
 #, python-brace-format
 msgid "Error: This asset already has {0} depreciation periods booked. The `depreciation start` date must be at least {1} periods after the `available for use` date. Please correct the dates accordingly."
-msgstr "خطأ: هذا الأصل لديه بالفعل {0} فترات إهلاك محجوزة. يجب أن يكون تاريخ `depreciation start` بعد تاريخ `available for use` بما لا يقل عن {1} فترات. يرجى تصحيح التواريخ وفقًا لذلك."
+msgstr "سُجّلت لهذا الأصل {0} فترات إهلاك. يجب أن يفصل بين تاريخ إتاحة الأصل للاستخدام وتاريخ بدء الإهلاك ما لا يقل عن {1} فترات. راجع التاريخين."
 
 #: erpnext/accounts/doctype/currency_exchange_settings/currency_exchange_settings.py:107
 #, python-brace-format
@@ -24581,7 +24581,7 @@ msgstr "مثال: ABCD.#####\n"
 #. Description of the 'Batch Number Series' (Data) field in DocType 'Item'
 #: erpnext/stock/doctype/item/item.json:490
 msgid "Example: ABCD.#####. If series is set and Batch No is not mentioned in transactions, then automatic batch number will be created based on this series. If you always want to explicitly mention Batch No for this item, leave this blank. Note: this setting will take priority over the Naming Series Prefix in Stock Settings."
-msgstr "مثال: ABCD. #####. إذا تم ضبط المسلسل ولم يتم ذكر رقم الدفعة في المعاملات ، فسيتم إنشاء رقم الدفعة تلقائيًا استنادًا إلى هذه السلسلة. إذا كنت تريد دائمًا الإشارة صراحة إلى Batch No لهذا العنصر ، فاترك هذا فارغًا. ملاحظة: سيأخذ هذا الإعداد الأولوية على بادئة Naming Series في إعدادات المخزون."
+msgstr "مثال ABCD.#####. إذا حدّدت تسلسلًا وتركت رقم الدفعة فارغًا، يُنشئ النظام الرقم تلقائيًا. اترك هذا الحقل فارغًا لإدخال الرقم يدويًا في كل مرة. لهذا الإعداد أولوية على بادئة الترقيم في إعدادات المخزون."
 
 #: banking/src/components/features/BankReconciliation/Rules/RuleForm.tsx:468
 #, python-brace-format
@@ -29687,16 +29687,14 @@ msgstr "في حالة التمكين، لا تقم بتحديث قيم الرق�
 #: erpnext/manufacturing/doctype/production_plan/production_plan.json:425
 msgid "If enabled, formula for <b>Qty to Order</b>: <br>\n"
 "Required Qty (BOM) - <a href=\"https://docs.frappe.io/erpnext/user/manual/en/projected-quantity\" rel=\"noopener noreferrer\">Projected Qty</a>. <br> This helps avoid over-ordering."
-msgstr "في حالة التمكين، صيغة <b>Qty إلى Order</b>: <br>\n"
-"الكمية المطلوبة (BOM) - <a href=\"https://docs.frappe.io/erpnext/user/manual/en/projected-quantity\" rel=\"noopener noreferrer\">الكمية المتوقعة </a>. <br> يساعد هذا على تجنب الإفراط في الطلب."
+msgstr "عند التفعيل تُحسب <b>الكمية المطلوب طلبها</b> بطرح <a href=\"https://docs.frappe.io/erpnext/user/manual/en/projected-quantity\" rel=\"noopener noreferrer\">الكمية المتوقعة</a> من الكمية المطلوبة في قائمة المواد.<br> يساعد ذلك على تجنّب طلب كميات زائدة."
 
 #. Description of the 'Consider Projected Qty in Calculation (RM)' (Check)
 #. field in DocType 'Production Plan'
 #: erpnext/manufacturing/doctype/production_plan/production_plan.json:243
 msgid "If enabled, formula for <b>Required Qty</b>: <br>\n"
 "Required Qty (BOM) - <a href=\"https://docs.frappe.io/erpnext/user/manual/en/projected-quantity\" rel=\"noopener noreferrer\">Projected Qty</a>. <br> This helps avoid over-ordering."
-msgstr "في حالة التمكين، صيغة <b>مطلوبة Qty</b>: <br>\n"
-"الكمية المطلوبة (BOM) - <a href=\"https://docs.frappe.io/erpnext/user/manual/en/projected-quantity\" rel=\"noopener noreferrer\">الكمية المتوقعة </a>. <br> يساعد هذا على تجنب الإفراط في الطلب."
+msgstr "عند التفعيل تُحسب <b>الكمية المطلوبة</b> بطرح <a href=\"https://docs.frappe.io/erpnext/user/manual/en/projected-quantity\" rel=\"noopener noreferrer\">الكمية المتوقعة</a> من الكمية المطلوبة في قائمة المواد.<br> يساعد ذلك على تجنّب طلب كميات زائدة."
 
 #. Description of the 'Create Ledger Entries for Change Amount' (Check) field
 #. in DocType 'POS Settings'
@@ -29749,7 +29747,7 @@ msgstr "إذا كان مُفعّلاً، فلن يتم تعديل سعر الص�
 #. DocType 'Manufacturing Settings'
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:251
 msgid "If enabled, the produced item of a Work Order can be converted into one of its alternative items (defined via Item Alternative) using the 'Change Finished Item' action. The conversion creates a Repack entry linked to the Work Order."
-msgstr "عند التفعيل، يمكن تحويل الصنف المنتج لأمر العمل إلى أحد أصنافه البديلة (المحددة عبر Item Alternative) باستخدام إجراء 'Change Finished Item'. ينشئ التحويل إدخال إعادة تعبئة مرتبطًا بأمر العمل."
+msgstr "يتيح خيار «تغيير الصنف النهائي» استبدال الصنف الناتج عن أمر العمل بأحد بدائله المسجّلة. ينشئ النظام حركة إعادة تعبئة مرتبطة بأمر العمل."
 
 #. Description of the 'Validate Material Transfer warehouses' (Check) field in
 #. DocType 'Stock Settings'
@@ -41226,7 +41224,7 @@ msgstr "لا توجد أوامر عمل هنا."
 #: erpnext/accounts/doctype/sales_invoice/mapper.py:172
 #, python-brace-format
 msgid "No {0} found for Inter Company Transactions."
-msgstr "لم يتم العثور على {0} معاملات Inter Company."
+msgstr "لم يُعثر على {0} للمعاملات بين الشركات."
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:1810
 #, python-brace-format
@@ -42477,8 +42475,8 @@ msgstr "يمكن فقط للمستخدمين الذين لديهم دور {0} إ
 #, python-brace-format
 msgid "Only values between [0,1) are allowed. Like {0.00, 0.04, 0.09, ...}\n"
 "Ex: If allowance is set at 0.07, accounts that have balance of 0.07 in either of the currencies will be considered as zero balance account"
-msgstr "يُسمح فقط بالقيم بين 0 و1. على سبيل المثال: {0.00، 0.04، 0.09، ...}\n"
-"مثال: إذا تم تحديد الحد المسموح به عند 0.07، فسيتم اعتبار الحسابات التي تحتوي على رصيد 0.07 بأي من العملتين حسابات ذات رصيد صفري"
+msgstr "أدخل قيمة تساوي صفرًا أو أكبر منه وأقل من 1، مثل {0.00, 0.04, 0.09, ...}\n"
+"إذا اخترت 0.07 مثلًا، يُعامل رصيد 0.07 في أيّ من العملتين على أنه صفر."
 
 #: erpnext/accounts/doctype/payment_request/payment_request.py:1174
 #, python-brace-format
@@ -48080,7 +48078,7 @@ msgstr "يرجى عدم إنشاء أكثر من 500 عنصر في وقت واح
 
 #: erpnext/accounts/doctype/budget/budget.py:213
 msgid "Please enable Applicable on Booking Actual Expenses"
-msgstr "يرجى تمكين Applicable على Booking Actual Expenses"
+msgstr "فعّل خيار «ينطبق عند تسجيل المصروفات الفعلية»."
 
 #: erpnext/accounts/doctype/budget/budget.py:209
 msgid "Please enable Applicable on Purchase Order and Applicable on Booking Actual Expenses"
@@ -48869,7 +48867,7 @@ msgstr "يرجى تحديد الحساب لمبلغ الباقي"
 #: erpnext/stock/__init__.py:103
 #, python-brace-format
 msgid "Please set Account in Warehouse {0} or Default Inventory Account in Company {1}"
-msgstr "يرجى تعيين Account in Warehouse {0} أو Account Inventory Account in Company {1}"
+msgstr "حدّد حسابًا للمستودع {0} أو عيّن حساب المخزون الافتراضي للشركة {1}."
 
 #: erpnext/accounts/doctype/pos_invoice_merge_log/pos_invoice_merge_log.py:385
 #, python-brace-format
@@ -55256,7 +55254,7 @@ msgstr "كرر كل (حسب وحدة قياس المعاملة)"
 
 #: erpnext/accounts/doctype/pricing_rule/pricing_rule.py:320
 msgid "Recurse Over Qty cannot be less than 0"
-msgstr "لا يمكن أن تكون قيمة Recurse Over Qty أقل من 0"
+msgstr "لا يمكن أن تكون كمية التكرار سالبة."
 
 #: erpnext/accounts/doctype/pricing_rule/pricing_rule.py:396
 #: erpnext/accounts/doctype/promotional_scheme/promotional_scheme.py:277
@@ -63652,7 +63650,7 @@ msgstr "تم تحديث حزمة التسلسل والدفعة"
 #: erpnext/stock/services/serial_batch_validation_service.py:44
 #, python-brace-format
 msgid "Serial and Batch Bundle {0} is already used in {1} {2}."
-msgstr "تم استخدام حزمة Serial and Batch {0} بالفعل في {1} {2}."
+msgstr "استُخدمت مجموعة الأرقام التسلسلية والدفعات {0} بالفعل في {1} {2}."
 
 #: erpnext/stock/doctype/serial_and_batch_bundle/api.py:268
 #, python-brace-format
@@ -73388,7 +73386,7 @@ msgstr "لإضافة المواد الخام للعنصر المتعاقد عل�
 
 #: erpnext/controllers/status_updater.py:621
 msgid "To allow over billing, update \"Over Billing Allowance\" in Accounts Settings or the Item."
-msgstr "للسماح بزيادة الفواتير ، حدّث &quot;Over Billing Allowance&quot; في إعدادات الحسابات أو العنصر."
+msgstr "للسماح بفوترة كمية إضافية، عدّل نسبة التجاوز المسموح بها في إعدادات الحسابات أو بطاقة الصنف."
 
 #: erpnext/controllers/status_updater.py:614
 msgid "To allow over ordering, update \"Over Order Allowance\" in Buying Settings."
@@ -73440,7 +73438,7 @@ msgstr "لإدراج الأصناف غير المخزنة في تخطيط طلب
 #. Sub-assemblies' (Check) field in DocType 'Manufacturing Settings'
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:258
 msgid "To include sub-assembly costs and secondary items in Finished Goods on a work order without using a job card, when the 'Use Multi-Level BOM' option is enabled."
-msgstr "لتضمين تكاليف التجميعات الفرعية والأصناف الثانوية في المنتجات التامة على أمر العمل دون استخدام بطاقة عمل، عند تفعيل خيار 'Use Multi-Level BOM'."
+msgstr "عند تفعيل قائمة المواد متعددة المستويات، يتيح هذا الخيار تضمين تكاليف التجميعات الفرعية والأصناف الثانوية في تكلفة المنتج النهائي لأمر العمل دون بطاقة عمل."
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:2277
 #: erpnext/accounts/services/taxes.py:364
@@ -76480,13 +76478,13 @@ msgstr "استخدام المستودع الافتراضي"
 #. DocType 'Delivery Trip'
 #: erpnext/stock/doctype/delivery_trip/delivery_trip.json:128
 msgid "Use Google Maps Direction API to calculate estimated arrival times"
-msgstr "استخدم واجهة برمجة تطبيقات Google Maps Direction لحساب أوقات الوصول المقدرة"
+msgstr "استخدام خرائط جوجل لتقدير وقت الوصول"
 
 #. Description of the 'Optimize Route' (Button) field in DocType 'Delivery
 #. Trip'
 #: erpnext/stock/doctype/delivery_trip/delivery_trip.json:135
 msgid "Use Google Maps Direction API to optimize route"
-msgstr "استخدم Google Maps Direction API لتحسين المسار"
+msgstr "استخدام خرائط جوجل لاختيار أفضل مسار"
 
 #. Label of the use_http (Check) field in DocType 'Currency Exchange Settings'
 #: erpnext/accounts/doctype/currency_exchange_settings/currency_exchange_settings.json:102
@@ -79014,7 +79012,7 @@ msgstr "أثناء إنشاء حساب الشركة الفرعية {0} ، تم �
 #: erpnext/accounts/doctype/account/account.py:424
 #, python-brace-format
 msgid "While creating account for Child Company {0}, parent account {1} not found. Please create the parent account in corresponding COA"
-msgstr "أثناء إنشاء حساب Child Company {0} ، لم يتم العثور على الحساب الرئيسي {1}. الرجاء إنشاء الحساب الرئيسي في شهادة توثيق البرامج المقابلة"
+msgstr "تعذّر إنشاء حساب للشركة التابعة {0} لغياب الحساب الرئيسي {1}. أضفه أولًا إلى دليل حسابات الشركة التابعة."
 
 #. Description of the 'Use Transaction Date Exchange Rate' (Check) field in
 #. DocType 'Buying Settings'
@@ -80517,7 +80515,7 @@ msgstr "نوع المستند"
 #. Description of the 'Coupon Name' (Data) field in DocType 'Coupon Code'
 #: erpnext/accounts/doctype/coupon_code/coupon_code.json:31
 msgid "e.g. \"Summer Holiday 2019 Offer 20\""
-msgstr "مثال: &quot;Summer Holiday 2019 Offer 20&quot;"
+msgstr "مثل «عرض العطلة الصيفية 2019»"
 
 #: banking/src/components/features/BankReconciliation/BankEntryModalContent.tsx:639
 #: banking/src/components/features/BankReconciliation/RecordPaymentModalContent.tsx:1234
@@ -84060,3 +84058,36 @@ msgstr "ربط حسابات الطرف"
 
 msgid "Branch Exchange Rate"
 msgstr "سعر صرف الفرع"
+
+msgid "Customer WhatsApp Consent"
+msgstr "موافقة العميل على رسائل واتساب"
+
+msgid "Invoice ID"
+msgstr "معرّف الفاتورة"
+
+msgid "Local Operator Policy"
+msgstr "حدود الموظفين"
+
+msgid "Local Work Device"
+msgstr "أجهزة العمل"
+
+msgid "Mandatory Depends On (Backend)"
+msgstr "شرط إلزام الحقل عند الحفظ"
+
+msgid "Monthly Quality Inspection"
+msgstr "فحوصات الجودة الشهرية"
+
+msgid "Monthly Total Work Order"
+msgstr "إجمالي أوامر العمل شهريًا"
+
+msgid "Ongoing Job Card"
+msgstr "بطاقة عمل قيد التنفيذ"
+
+msgid "Opening Master Batch"
+msgstr "دفعة استيراد البيانات الأساسية"
+
+msgid "Payload Hash"
+msgstr "بصمة بيانات العملية"
+
+msgid "WhatsApp Dispatch"
+msgstr "سجل إرسال واتساب"
